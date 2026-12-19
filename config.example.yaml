@@ -1,0 +1,49 @@
+# Copy to config.yaml and edit. config.yaml is git-ignored (it holds your personal settings).
+paper_name: "The Daily Tribune"
+owner_name: "Friend"
+timezone: "Asia/Jakarta"
+location: {name: "Jakarta", lat: -6.2, lon: 106.85}
+temperature_unit: celsius
+news_feeds:
+  - {name: "BBC", url: "https://feeds.bbci.co.uk/news/rss.xml"}
+  - {name: "NPR", url: "https://feeds.npr.org/1001/rss.xml"}
+niche_feeds:            # your interests: tech, creators, AI, etc.
+  - {name: "The Verge", url: "https://www.theverge.com/rss/index.xml"}
+  - {name: "TechCrunch", url: "https://techcrunch.com/feed/"}
+hacker_news: true
+sports: []              # NFL page disabled (use badminton + esports instead)
+calendar_ics_url: ""    # Google Calendar > Settings > "Secret address in iCal format"
+instagram: {user_id: "", access_token: ""}   # Instagram Graph API (optional)
+horoscope_sign: "Aries"
+articles_per_feed: 6
+indonesia_feeds:        # Indonesian-language + Bali news
+  - {name: "BBC Indonesia", url: "https://feeds.bbci.co.uk/indonesia/rss.xml"}
+  - {name: "Antara", url: "https://www.antaranews.com/rss/terkini.xml"}
+  - {name: "Antara Bali", url: "https://bali.antaranews.com/rss/terkini.xml"}
+  - {name: "CNBC Indonesia", url: "https://www.cnbcindonesia.com/news/rss"}
+  - {name: "The Bali Sun", url: "https://www.thebalisun.com/feed/"}
+markets:
+  stocks:
+    - {symbol: "^JKSE", label: "IHSG (Jakarta)"}
+    - {symbol: "^GSPC", label: "S&P 500"}
+    - {symbol: "^IXIC", label: "Nasdaq"}
+    - {symbol: "AAPL", label: "Apple"}
+    - {symbol: "NVDA", label: "Nvidia"}
+    - {symbol: "TSLA", label: "Tesla"}
+    - {symbol: "MSFT", label: "Microsoft"}
+    - {symbol: "BBCA.JK", label: "BCA (BBCA)"}
+    - {symbol: "BBRI.JK", label: "BRI (BBRI)"}
+    - {symbol: "TLKM.JK", label: "Telkom (TLKM)"}
+    - {symbol: "GC=F", label: "Gold (per oz)"}
+    - {symbol: "CL=F", label: "Crude oil (WTI)"}
+  crypto: [{id: bitcoin, label: "Bitcoin"}, {id: ethereum, label: "Ethereum"}]
+  fx_base: "IDR"
+  fx: ["USD", "EUR", "SGD", "AUD", "JPY", "GBP", "MYR", "CNY"]
+badminton_news_feed: "https://www.antaranews.com/rss/olahraga.xml"
+esports:
+  valorant_news: "https://www.vlr.gg/rss"
+  highlight: ["RRQ", "EVOS", "ONIC", "Alter Ego", "Geek Fam", "Bigetron", "Dewa United", "Rebellion", "Paper Rex", "Fnatic", "Sentinels", "T1"]
+  per_list: 5
+ai:                     # optional: AI video ideas + daily writing prompt
+  provider: gemini      # gemini | groq | claude | none   (key is read from env var GEMINI_API_KEY / GROQ_API_KEY / ANTHROPIC_API_KEY)
+  model: ""             # leave empty to auto-pick (gemini: newest flash model)

@@ -1,0 +1,21 @@
+# personal settings & secrets (never commit)
+config.yaml
+.env
+.token
+CLAUDE.local.md
+kindle/settings.local.txt
+
+# generated
+out/
+public/
+paper.html
+build.log
+*.part
+
+# downloaded on first run (SIL OFL fonts from Google Fonts)
+fonts/*.ttf
+
+# python
+.venv/
+__pycache__/
+*.pyc

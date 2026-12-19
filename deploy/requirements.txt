@@ -1,0 +1,10 @@
+feedparser
+requests
+qrcode
+pillow
+icalendar
+recurring-ical-events
+pyyaml
+playwright
+pymupdf
+beautifulsoup4

@@ -1,0 +1,149 @@
+# Kindle Tribune
+
+**A personal morning newspaper for a jailbroken Kindle.** Every morning a small server builds a designed,
+newspaper-style PDF from news feeds, markets, sports, esports, comics and more. The Kindle wakes up by itself,
+downloads it, and shows the front page as its sleep screen.
+
+Inspired by the viral "I turned my old Kindle into a morning newspaper" idea; built from scratch.
+
+```
+07:45  server builds today's paper ──► latest.pdf + frontpage.png + opds.xml
+                                        at http://SERVER:8090/<secret-token>/
+08:00  Kindle wakes itself (KOReader) ──► Wi-Fi on ──► downloads both files
+       ├─ Tribune.pdf   → documents/, opens on the front page
+       └─ frontpage.png → sleep screen
+       Wi-Fi off, Kindle sleeps showing today's front page
+```
+
+## What's in the paper
+
+| Page | Section | Contents | Sources |
+|---|---|---|---|
+| 1 | Front page | Lead story with photo, local weather (hourly), index, "Also today" with QR codes | RSS, Open-Meteo |
+| 2 | The World | Lead + 8 headlines with QR codes | BBC, NPR (RSS) |
+| 3 | Nusantara | Indonesian national news + Bali | BBC Indonesia, Antara, CNBC Indonesia, The Bali Sun |
+| 4 | The Wire | Hacker News trending, tech feature, In Brief | Hacker News API, The Verge, TechCrunch |
+| 5 | The Markets | Stocks & indices (IHSG, S&P 500…), gold, oil, crypto in USD/IDR, FX vs IDR | Yahoo Finance (unofficial), CoinGecko, open.er-api.com |
+| 6 | Courtside | Badminton: latest BWF World Tour champions, upcoming calendar | Wikipedia |
+| 7 | The Arena | Valorant & Mobile Legends upcoming matches and results, Valorant news | Liquipedia, VLR.gg |
+| 8 | Comics | Recent xkcd strips | xkcd |
+| 9 | The Almanac | Word of the day, writing prompt, sunset, horoscope, on this day, quote | Merriam-Webster, Wikipedia, ZenQuotes |
+| opt. | Idea Desk | AI video ideas from today's headlines, Instagram stats | Gemini / Groq / Claude, Instagram Graph API |
+| opt. | The Day Ahead | Today's schedule and the week | Any iCal (.ics) calendar link |
+| opt. | The Bleachers | An NFL/NBA/MLB/NHL team page | ESPN (unofficial) |
+
+Sections are config-driven; any source that fails is skipped and logged instead of breaking the paper.
+
+## Repository layout
+
+```
+build_pdf.py            the newspaper builder (HTML/CSS → PDF via headless Chromium)
+build_epub.py           legacy EPUB builder (first version)
+config.example.yaml     copy to config.yaml and edit
+deploy/
+  vps_setup.sh          one-command Ubuntu server setup (systemd timer + file server)
+  VPS_STEPS.md          step-by-step server guide
+  KINDLE_SETUP.md       step-by-step Kindle guide
+  requirements.txt
+kindle/
+  tribune.koplugin/     KOReader plugin: timed wake-up, download, sleep screen
+  settings.txt          template for the Kindle-side settings
+```
+
+## Requirements
+
+- **Kindle:** jailbroken, with **KOReader** (tested on a Paperwhite 11th gen Signature, firmware 5.19.2, KOReader v2026.07.2).
+  The timed wake-up uses KOReader's built-in WakeupMgr on Kindle.
+- **Server:** any always-on Linux box reachable from your Wi-Fi (tested on an Oracle Cloud free-tier ARM VM, Ubuntu).
+- Python 3.10+.
+
+## 1. Try it locally
+
+```bash
+pip install -r deploy/requirements.txt
+python -m playwright install chromium
+cp config.example.yaml config.yaml      # edit name, location, timezone, feeds…
+python build_pdf.py                     # → out/latest.pdf, out/frontpage.png, out/opds.xml
+```
+Fonts (Google Fonts, SIL OFL) are downloaded into `fonts/` on the first run.
+
+## 2. Configure
+
+Everything lives in `config.yaml`:
+
+| Key | What it does |
+|---|---|
+| `paper_name`, `owner_name` | Masthead and greeting |
+| `timezone`, `location`, `temperature_unit` | Date line, weather, match times |
+| `news_feeds`, `niche_feeds`, `indonesia_feeds` | RSS feeds per section |
+| `markets` | Stock/index symbols (Yahoo format, e.g. `^JKSE`, `BBCA.JK`, `GC=F`), crypto ids, currencies |
+| `esports.highlight` | Teams listed first in The Arena |
+| `horoscope_sign` | Almanac horoscope |
+| `calendar_ics_url` | Enables The Day Ahead page |
+| `sports` | Enables The Bleachers (ESPN sport/league/team) |
+| `ai.provider`, `ai.model` | `gemini` / `groq` / `claude` / `none` |
+
+**AI keys are read from environment variables only** (`GEMINI_API_KEY`, `GROQ_API_KEY`, `ANTHROPIC_API_KEY`), never from the config.
+The AI only receives public headlines. Two small requests a day fit easily in Gemini's or Groq's free tier.
+
+## 3. Deploy the server
+
+On an Ubuntu server, from the project folder:
+```bash
+bash deploy/vps_setup.sh
+```
+It installs everything, builds once, schedules the daily build at **07:45 in your configured timezone**, serves `out/` under a random
+secret path on port **8090**, and prints:
+
+```
+Your paper:            http://IP:8090/<token>/latest.pdf
+OPDS backup catalog:   http://IP:8090/<token>/opds.xml
+Kindle settings.txt:   url=http://IP:8090/<token>/
+```
+Then open TCP 8090 in your cloud firewall (e.g. Oracle Security List). Full guide: [deploy/VPS_STEPS.md](deploy/VPS_STEPS.md).
+Optional AI: put `GEMINI_API_KEY=...` in the server's `.env` (created by the script, `chmod 600`).
+
+## 4. Set up the Kindle
+
+1. Copy `kindle/tribune.koplugin` to `koreader/plugins/` on the Kindle.
+2. Copy `kindle/settings.txt` to `tribune/settings.txt` on the Kindle drive and set `url=` to the line the server printed.
+3. Restart KOReader → Tools → **Daily Tribune** → **Fetch today's paper now**.
+
+The plugin then:
+- wakes the Kindle at `fetch_time` (default 08:00), downloads the paper and front page, turns Wi-Fi off and sleeps again;
+- fetches right away if you wake the Kindle after `fetch_time` and today's paper is missing (fallback);
+- resets the reading position so each edition opens on page 1;
+- sets the front page as the sleep screen (your previous sleep screen is restored if you turn it off);
+- logs everything to `tribune/log.txt`.
+
+**Backup:** add the `opds.xml` URL as an OPDS catalog in KOReader (Search → OPDS catalog) to download any of the last 8 editions by hand.
+Details: [deploy/KINDLE_SETUP.md](deploy/KINDLE_SETUP.md).
+
+## Security & privacy
+
+- The server is public so the Kindle can reach it; the random token in the path is the only protection. Treat the URL like a password.
+- Keep `config.yaml`, `.env`, `.token` and `CLAUDE.local.md` out of git (already in `.gitignore`).
+- Don't put private data (calendar details, personal stats) into AI prompts; the builder only sends public headlines.
+
+## Data sources & licenses
+
+This is a **personal-use** project: it reformats publicly available feeds for one reader. Don't host a shared/public paper from it.
+
+- News: publishers' RSS feeds (BBC, NPR, Antara, CNBC Indonesia, The Verge, TechCrunch, The Bali Sun, VLR.gg) — content © the publishers.
+- [Open-Meteo](https://open-meteo.com) weather (CC BY 4.0) · [CoinGecko](https://www.coingecko.com) · [ExchangeRate-API](https://www.exchangerate-api.com) (open access)
+- Yahoo Finance and ESPN endpoints are unofficial and may change without notice.
+- [Liquipedia](https://liquipedia.net) match data (CC BY-SA 3.0); the builder respects their one-parse-request-per-30-seconds rule.
+- [Wikipedia](https://www.wikipedia.org) (CC BY-SA 4.0) for badminton results and "On this day".
+- [xkcd](https://xkcd.com) by Randall Munroe (CC BY-NC 2.5).
+- Quotes: [ZenQuotes](https://zenquotes.io) · Word of the day: Merriam-Webster.
+- Fonts: UnifrakturCook, Playfair Display, Source Serif 4 — SIL Open Font License, via Google Fonts.
+
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| A section is missing | `tail -n 30 build.log` on the server — look for `[warn] <source>` (often a site blocking server IPs) |
+| `[OVERFLOW] page N` in the log | Too much content for that page; reduce item counts for that section |
+| Kindle didn't update | `tribune/log.txt` on the Kindle; Daily Tribune → Status; Kindle must be asleep, not powered off |
+| Download fails | URL must end with `/`, use port 8090, and the firewall rule must be open |
+| AI page missing | Key not set, or free-tier quota hit — the log shows which model was tried |

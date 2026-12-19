@@ -1,0 +1,10 @@
+# dp's Daily Tribune - Kindle settings. Lines starting with # are ignored.
+# url: the folder your VPS prints at the end of setup, ending with a slash, e.g.
+#      http://123.45.67.89:8090/AbCdEf0123456789xyZ/
+url=
+# fetch_time: when the Kindle wakes up to download (24h, Kindle's local time)
+fetch_time=08:00
+# sleep_screen: yes = show today's front page while the Kindle sleeps
+sleep_screen=yes
+# wifi_off_after: yes = turn Wi-Fi off again after a scheduled download (saves battery)
+wifi_off_after=yes

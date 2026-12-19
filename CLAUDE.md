@@ -1,0 +1,25 @@
+# Kindle Tribune — notes for Claude Code
+
+Personal daily newspaper for a jailbroken Kindle running KOReader. See README.md for the full picture.
+Host-specific details (SSH alias, server quirks) live in `CLAUDE.local.md`, which is git-ignored. Read it if present.
+
+## Layout
+- `build_pdf.py` — the builder. Fetches all sources, renders HTML → PDF with Playwright (Chromium), writes `out/latest.pdf`,
+  `out/frontpage.png` (1236×1648 sleep screen), `out/opds.xml`, and dated copies (keeps 8).
+- `build_epub.py` — legacy reflowable EPUB builder (first version). Not used by the server.
+- `config.example.yaml` → copy to `config.yaml` (git-ignored). Keys for AI come from env vars, never from config.
+- `deploy/vps_setup.sh` — idempotent Ubuntu setup: venv, Chromium, systemd timer (07:45 in the paper's timezone),
+  `python -m http.server` on port 8090 serving `public/<token>/ → out/`.
+- `kindle/tribune.koplugin` — KOReader plugin (Lua/LuaJIT). `kindle/settings.txt` is the template for `/mnt/us/tribune/settings.txt`.
+
+## Conventions
+- One section = one fixed page. Content must fit; the build prints `[OVERFLOW] page N` when it doesn't — trim items, never let it clip.
+- Every data source fails soft: wrap in try/except, print `[warn] <source>: ...`, and skip the section.
+- Liquipedia API: one `action=parse` request per 30 s (their terms) — keep the `time.sleep(31)`.
+- Never write secrets (API keys, the URL token, server IPs) into tracked files.
+- Plugin code: check KOReader's own source on the device (`/mnt/us/koreader/frontend/...`) before using an API; syntax-check with LuaJIT.
+
+## Commands
+- Local build: `python build_pdf.py` (needs `pip install -r deploy/requirements.txt` and `python -m playwright install chromium`)
+- Server build now: `sudo systemctl start tribune-build.service`; log: `tail -n 30 ~/tribune/build.log`
+- Next build: `systemctl list-timers tribune-build.timer`
