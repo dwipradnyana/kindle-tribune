@@ -423,7 +423,7 @@ def _llm(prompt, n=500):
         for m in cands:
             try:
                 r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent", headers=h, timeout=60,
-                                  json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": n, "temperature": 0.8}})
+                                  json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": max(n * 8, 4096), "temperature": 0.8}})   # newer models spend part of this on thinking
                 r.raise_for_status(); _gem_model[0] = [m] + [x for x in cands if x != m]
                 return r.json()["candidates"][0]["content"]["parts"][0]["text"]
             except Exception as ex: last = ex; print(f"[info] gemini model {m} failed: {str(ex)[:90]}", file=sys.stderr)
