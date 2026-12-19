@@ -11,11 +11,7 @@ niche_feeds:            # your interests: tech, creators, AI, etc.
   - {name: "The Verge", url: "https://www.theverge.com/rss/index.xml"}
   - {name: "TechCrunch", url: "https://techcrunch.com/feed/"}
 hacker_news: true
-sports: []              # NFL page disabled (use badminton + esports instead)
 calendar_ics_url: ""    # Google Calendar > Settings > "Secret address in iCal format"
-instagram: {user_id: "", access_token: ""}   # Instagram Graph API (optional)
-horoscope_sign: "Aries"
-articles_per_feed: 6
 indonesia_feeds:        # Indonesian-language + Bali news
   - {name: "BBC Indonesia", url: "https://feeds.bbci.co.uk/indonesia/rss.xml"}
   - {name: "Antara", url: "https://www.antaranews.com/rss/terkini.xml"}
@@ -39,11 +35,10 @@ markets:
   crypto: [{id: bitcoin, label: "Bitcoin"}, {id: ethereum, label: "Ethereum"}]
   fx_base: "IDR"
   fx: ["USD", "EUR", "SGD", "AUD", "JPY", "GBP", "MYR", "CNY"]
-badminton_news_feed: "https://www.antaranews.com/rss/olahraga.xml"
-esports:
-  valorant_news: "https://www.vlr.gg/rss"
-  highlight: ["RRQ", "EVOS", "ONIC", "Alter Ego", "Geek Fam", "Bigetron", "Dewa United", "Rebellion", "Paper Rex", "Fnatic", "Sentinels", "T1"]
-  per_list: 5
-ai:                     # optional: AI video ideas + daily writing prompt
+  tiles: ["IHSG (Jakarta)", "S&P 500", "Gold (per oz)", "Bitcoin"]   # the four big tiles; the other symbols compete for "Also moving"
+substack: []            # newsletters you follow: the newest post of each, from its public RSS feed. Paid posts show a preview.
+  # - {name: "Pragmatic Engineer", url: "https://newsletter.pragmaticengineer.com"}
+  # - {name: "Astral Codex Ten", url: "https://www.astralcodexten.com"}
+ai:                     # optional: the "Today in 60 seconds" box on page 2
   provider: gemini      # gemini | groq | claude | none   (key is read from env var GEMINI_API_KEY / GROQ_API_KEY / ANTHROPIC_API_KEY)
   model: ""             # leave empty to auto-pick (gemini: newest flash model)

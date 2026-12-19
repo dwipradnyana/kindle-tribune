@@ -21,7 +21,8 @@ Host-specific details (SSH alias, server quirks) live in `CLAUDE.local.md`, whic
   printer's note, so give each source a short readable label. Cached data goes through JSON: tuples come back as lists,
   dates are handled, other objects are not.
 - Optional list items carry `class="fit"`; the build drops the bottom-most ones on a page that is too tall.
-- Liquipedia API: one `action=parse` request per 30 s (their terms) — keep the `time.sleep(31)`.
+- The page is 1236 × 1648 CSS px (the Kindle's screen), so CSS numbers are screen pixels. Follow `docs/DESIGN.md`: the type scale, no text under 28px, black chip for lead stories only.
+- Substack: public RSS only (`substack:` in config). Never use the user's login cookies to get past a paywall.
 - Never write secrets (API keys, the URL token, server IPs) into tracked files.
 - Plugin code: check KOReader's own source on the device (`/mnt/us/koreader/frontend/...`) before using an API; syntax-check with LuaJIT.
 

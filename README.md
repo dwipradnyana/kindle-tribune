@@ -1,7 +1,7 @@
 # Kindle Tribune
 
 **A personal morning newspaper for a jailbroken Kindle.** Every morning a small server builds a designed,
-newspaper-style PDF from news feeds, markets, sports, esports, comics and more. The Kindle wakes up by itself,
+newspaper-style PDF from news feeds, markets, newsletters, comics and more, in large type. The Kindle wakes up by itself,
 downloads it, and shows the front page as its sleep screen.
 
 Inspired by the viral "I turned my old Kindle into a morning newspaper" idea; built from scratch.
@@ -19,19 +19,17 @@ Inspired by the viral "I turned my old Kindle into a morning newspaper" idea; bu
 
 | Page | Section | Contents | Sources |
 |---|---|---|---|
-| 1 | Front page | Lead story with photo, local weather (hourly) with air quality and UV, index, AI "Today in 60 seconds" (when a key is set), "Also today" with QR codes, printer's note | RSS, Open-Meteo (forecast + air quality) |
-| 2 | The World | Lead + 8 headlines with QR codes | BBC, NPR (RSS) |
-| 3 | Nusantara | Indonesian national news + Bali | BBC Indonesia, Antara, CNBC Indonesia, The Bali Sun |
-| 4 | The Wire | Hacker News trending, tech feature, In Brief | Hacker News API, The Verge, TechCrunch |
-| 5 | The Markets | Stocks & indices (IHSG, S&P 500…), gold, oil, crypto in USD/IDR, FX vs IDR | Yahoo Finance (unofficial), CoinGecko, open.er-api.com |
-| 6 | Courtside | Badminton: latest BWF World Tour champions (★ = Indonesian), upcoming calendar | Wikipedia |
-| 7 | The Arena | Valorant & Mobile Legends upcoming matches and results, MPL ID standings, Valorant news | Liquipedia, VLR.gg |
+| 1 | Front page | Masthead, weather with air quality and UV, one big lead story with a large photo, printer's note in the footer | RSS, Open-Meteo (forecast + air quality) |
+| 2 | Today in 60 seconds + Inside | AI briefing (when a key is set) and the index of the paper | Gemini / Groq / Claude |
+| 3 | The World | Lead story with photo + 4 headline cards with QR codes | BBC, NPR (RSS) |
+| 4 | Nusantara | Indonesian lead story, then Indonesia and Bali columns | BBC Indonesia, Antara, CNBC Indonesia, The Bali Sun |
+| 5 | The Wire | Hacker News trending, a tech feature with photo, In Brief | Hacker News API, The Verge, TechCrunch |
+| 6 | The Markets | The rupiah, four big tiles (IHSG, S&P 500, gold, Bitcoin), the day's biggest movers | Yahoo Finance (unofficial), CoinGecko, open.er-api.com |
+| 7 | Substack | The newest post of each newsletter you follow. Free posts get their own page, paid posts a preview + QR | Substack RSS (optional) |
 | 8 | Comics | Recent xkcd strips | xkcd |
-| 9 | The Almanac | Word of the day, writing prompt, sunset, horoscope, on this day, quote | Merriam-Webster, Wikipedia, ZenQuotes |
-| opt. | Idea Desk | AI video ideas from today's headlines, Instagram stats | Gemini / Groq / Claude, Instagram Graph API |
+| 9 | The Almanac | Word of the day, six "on this day" events, a quote | Merriam-Webster, Wikipedia, ZenQuotes |
 | opt. | The Day Ahead | Today's schedule and the week | Any iCal (.ics) calendar link |
-| opt. | The Bleachers | An NFL/NBA/MLB/NHL team page | ESPN (unofficial) |
-| back | Full stories | Full text of the section leads (front, World, Nusantara, Wire); their headlines jump here | The article pages, via trafilatura |
+| back | Full stories | The opening of the lead stories (cover, World, Nusantara, Wire) and free Substack posts; their headlines jump here | The article pages, via trafilatura |
 
 Sections are config-driven. A source that fails falls back to its last good result (up to 48 h), or is skipped; the printer's note on the
 front page says which. The same story from two outlets is shown once. Pages that run long drop their last optional items to fit.
@@ -48,6 +46,8 @@ deploy/
   VPS_STEPS.md          step-by-step server guide
   KINDLE_SETUP.md       step-by-step Kindle guide
   requirements.txt
+docs/
+  DESIGN.md             page format, type scale, spacing rules
 kindle/
   tribune.koplugin/     KOReader plugin: timed wake-up, download, sleep screen
   settings.txt          template for the Kindle-side settings
@@ -79,15 +79,13 @@ Everything lives in `config.yaml`:
 | `paper_name`, `owner_name` | Masthead and greeting |
 | `timezone`, `location`, `temperature_unit` | Date line, weather, match times |
 | `news_feeds`, `niche_feeds`, `indonesia_feeds` | RSS feeds per section |
-| `markets` | Stock/index symbols (Yahoo format, e.g. `^JKSE`, `BBCA.JK`, `GC=F`), crypto ids, currencies |
-| `esports.highlight` | Teams listed first in The Arena |
-| `horoscope_sign` | Almanac horoscope |
+| `markets` | Stock/index symbols (Yahoo format, e.g. `^JKSE`, `BBCA.JK`, `GC=F`), crypto ids, currencies. `tiles` picks the four big tiles; the rest compete for "Also moving" |
+| `substack` | Newsletters to follow: `- {name: "...", url: "https://name.substack.com"}`. Public posts only; empty = no Substack page |
 | `calendar_ics_url` | Enables The Day Ahead page |
-| `sports` | Enables The Bleachers (ESPN sport/league/team) |
-| `ai.provider`, `ai.model` | `gemini` / `groq` / `claude` / `none` |
+| `ai.provider`, `ai.model` | `gemini` / `groq` / `claude` / `none` (used for the "Today in 60 seconds" box) |
 
 **AI keys are read from environment variables only** (`GEMINI_API_KEY`, `GROQ_API_KEY`, `ANTHROPIC_API_KEY`), never from the config.
-The AI only receives public headlines. Two small requests a day fit easily in Gemini's or Groq's free tier.
+The AI only receives public headlines (one small request a day), well inside Gemini's or Groq's free tier.
 
 ## 3. Deploy the server
 
@@ -137,11 +135,11 @@ Details: [deploy/KINDLE_SETUP.md](deploy/KINDLE_SETUP.md).
 
 This is a **personal-use** project: it reformats publicly available feeds for one reader. Don't host a shared/public paper from it.
 
-- News: publishers' RSS feeds (BBC, NPR, Antara, CNBC Indonesia, The Verge, TechCrunch, The Bali Sun, VLR.gg) — content © the publishers.
+- News: publishers' RSS feeds (BBC, NPR, Antara, CNBC Indonesia, The Verge, TechCrunch, The Bali Sun) — content © the publishers. Story pages print the opening of the article for personal reading and link to the original.
+- Substack newsletters: each publication's public RSS feed — content © the authors; paid posts show only the preview the feed offers.
 - [Open-Meteo](https://open-meteo.com) weather (CC BY 4.0) · [CoinGecko](https://www.coingecko.com) · [ExchangeRate-API](https://www.exchangerate-api.com) (open access)
-- Yahoo Finance and ESPN endpoints are unofficial and may change without notice.
-- [Liquipedia](https://liquipedia.net) match data (CC BY-SA 3.0); the builder respects their one-parse-request-per-30-seconds rule.
-- [Wikipedia](https://www.wikipedia.org) (CC BY-SA 4.0) for badminton results and "On this day".
+- The Yahoo Finance endpoint is unofficial and may change without notice.
+- [Wikipedia](https://www.wikipedia.org) (CC BY-SA 4.0) for "On this day".
 - [xkcd](https://xkcd.com) by Randall Munroe (CC BY-NC 2.5).
 - Quotes: [ZenQuotes](https://zenquotes.io) · Word of the day: Merriam-Webster.
 - Fonts: UnifrakturCook, Playfair Display, Source Serif 4 — SIL Open Font License, via Google Fonts.
@@ -156,4 +154,5 @@ This is a **personal-use** project: it reformats publicly available feeds for on
 | `[OVERFLOW] page N` in the log | Too much content even after auto-fit (`[fit]` lines) dropped the optional items; reduce item counts for that section |
 | Kindle didn't update | `tribune/log.txt` on the Kindle; Daily Tribune → Status; Kindle must be asleep, not powered off |
 | Download fails | URL must end with `/`, use port 8090, and the firewall rule must be open |
-| AI page missing | Key not set, or free-tier quota hit — the log shows which model was tried |
+| No "Today in 60 seconds" box | Key not set, or free-tier quota hit — the log shows which model was tried |
+| No Substack page | `substack:` in `config.yaml` is empty, or no feed could be read (see `[warn]` / `[stale]` lines) |
