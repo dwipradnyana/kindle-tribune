@@ -19,20 +19,22 @@ Inspired by the viral "I turned my old Kindle into a morning newspaper" idea; bu
 
 | Page | Section | Contents | Sources |
 |---|---|---|---|
-| 1 | Front page | Lead story with photo, local weather (hourly), index, "Also today" with QR codes | RSS, Open-Meteo |
+| 1 | Front page | Lead story with photo, local weather (hourly) with air quality and UV, index, AI "Today in 60 seconds" (when a key is set), "Also today" with QR codes, printer's note | RSS, Open-Meteo (forecast + air quality) |
 | 2 | The World | Lead + 8 headlines with QR codes | BBC, NPR (RSS) |
 | 3 | Nusantara | Indonesian national news + Bali | BBC Indonesia, Antara, CNBC Indonesia, The Bali Sun |
 | 4 | The Wire | Hacker News trending, tech feature, In Brief | Hacker News API, The Verge, TechCrunch |
 | 5 | The Markets | Stocks & indices (IHSG, S&P 500…), gold, oil, crypto in USD/IDR, FX vs IDR | Yahoo Finance (unofficial), CoinGecko, open.er-api.com |
-| 6 | Courtside | Badminton: latest BWF World Tour champions, upcoming calendar | Wikipedia |
-| 7 | The Arena | Valorant & Mobile Legends upcoming matches and results, Valorant news | Liquipedia, VLR.gg |
+| 6 | Courtside | Badminton: latest BWF World Tour champions (★ = Indonesian), upcoming calendar | Wikipedia |
+| 7 | The Arena | Valorant & Mobile Legends upcoming matches and results, MPL ID standings, Valorant news | Liquipedia, VLR.gg |
 | 8 | Comics | Recent xkcd strips | xkcd |
 | 9 | The Almanac | Word of the day, writing prompt, sunset, horoscope, on this day, quote | Merriam-Webster, Wikipedia, ZenQuotes |
 | opt. | Idea Desk | AI video ideas from today's headlines, Instagram stats | Gemini / Groq / Claude, Instagram Graph API |
 | opt. | The Day Ahead | Today's schedule and the week | Any iCal (.ics) calendar link |
 | opt. | The Bleachers | An NFL/NBA/MLB/NHL team page | ESPN (unofficial) |
+| back | Full stories | Full text of the section leads (front, World, Nusantara, Wire); their headlines jump here | The article pages, via trafilatura |
 
-Sections are config-driven; any source that fails is skipped and logged instead of breaking the paper.
+Sections are config-driven. A source that fails falls back to its last good result (up to 48 h), or is skipped; the printer's note on the
+front page says which. The same story from two outlets is shown once. Pages that run long drop their last optional items to fit.
 
 ## Repository layout
 

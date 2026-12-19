@@ -8,3 +8,4 @@ pyyaml
 playwright
 pymupdf
 beautifulsoup4
+trafilatura

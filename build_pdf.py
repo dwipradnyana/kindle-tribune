@@ -118,6 +118,18 @@ def weather():
             "hi": round(d["temperature_2m_max"][0]), "lo": round(d["temperature_2m_min"][0]), "rain": d["precipitation_probability_max"][0],
             "sunset": d["sunset"][0][-5:], "hours": [(f"{(h%12) or 12}{'A' if h<12 else 'P'}", round(t), icon(c)) for h, t, c in hrs]}
 
+def air():
+    """US AQI now and today's peak UV index (Open-Meteo air-quality API, free, no key)."""
+    L = CFG["location"]
+    j = get("https://air-quality-api.open-meteo.com/v1/air-quality", params={"latitude": L["lat"], "longitude": L["lon"], "timezone": CFG["timezone"],
+            "forecast_days": 1, "current": "us_aqi", "hourly": "uv_index"}).json()
+    aqi = j["current"]["us_aqi"]; uvs = [u for u in j["hourly"]["uv_index"] if u is not None]
+    if aqi is None or not uvs: return None
+    uv = max(uvs); peak = j["hourly"]["uv_index"].index(uv)
+    aq = next(l for lim, l in ((50, "Good"), (100, "Moderate"), (150, "Unhealthy for some"), (200, "Unhealthy"), (300, "Very unhealthy"), (10**6, "Hazardous")) if aqi <= lim)
+    ul = next(l for lim, l in ((2, "Low"), (5, "Moderate"), (7, "High"), (10, "Very high"), (99, "Extreme")) if uv < lim + 1)
+    return {"aqi": round(aqi), "aqi_label": aq, "uv": round(uv), "uv_label": ul, "uv_peak": f"{(peak % 12) or 12}{'am' if peak < 12 else 'pm'}"}
+
 def rss_feed(f, n):
     out = []
     d = feedparser.parse(get(f["url"]).content)
@@ -137,13 +149,23 @@ def rss(feeds, n):
     for f in feeds: out += remember(f["name"], rss_feed, f, n) or []
     return out
 
+STOP = set("the a an and or of to in on for with at by from as is are was were be been has have had it its this that after over into than more new says said will can not but who what how why amid about up out off".split())
+def _words(t): return {w for w in re.findall(r"[a-z0-9]+", t.lower()) if len(w) > 2 and w not in STOP}
+def same_story(a, b):
+    """Two headlines about the same event: most of the shorter one's key words appear in the other."""
+    A, B = _words(a), _words(b); common = len(A & B)
+    return common >= 3 and common / max(1, min(len(A), len(B))) >= 0.5
+
 def interleave(items, n):
+    """Round-robin across sources, skipping a story another source already covered."""
     by = {}
     for i in items: by.setdefault(i["src"], []).append(i)
     out = []
     while len(out) < n and any(by.values()):
         for k in list(by):
-            if by[k]: out.append(by[k].pop(0))
+            if by[k]:
+                it = by[k].pop(0)
+                if not any(same_story(it["title"], o["title"]) for o in out): out.append(it)
     return out[:n]
 
 def hn(n):
@@ -233,7 +255,8 @@ def badminton():
         if year == NOW.year:
             rows = []
             for tr in tables[1].select("tr") if len(tables) > 1 else []:
-                cells = [c.get_text(" ", strip=True) for c in tr.find_all(["th", "td"])]
+                is_id = lambda c: any(a.get("title") == "Indonesia" for a in c.select("span.flagicon a"))
+                cells = [("★ " if is_id(c) else "") + c.get_text(" ", strip=True) for c in tr.find_all(["th", "td"])]
                 if len(cells) >= 7 and cells[0] != "Tour" and cells[2]: rows.append(cells)
             winners = rows
         for t in tables:
@@ -280,6 +303,25 @@ def liquipedia_matches(wiki):
     up = [r for r in up if r["ts"] > now - 4 * 3600]
     return sorted(up, key=lambda r: r["ts"]), sorted(done, key=lambda r: -r["ts"])
 
+def mpl_id_standings():
+    """Latest MPL Indonesia regular-season table from Liquipedia: (season, [(rank, team, matches, points)])."""
+    from bs4 import BeautifulSoup
+    api = "https://liquipedia.net/mobilelegends/api.php"; H = {**WIKI_H, "Accept-Encoding": "gzip"}
+    pages = requests.get(api, headers=H, timeout=40, params={"action": "query", "list": "prefixsearch", "pssearch": "MPL/Indonesia/Season", "pslimit": 100, "format": "json"}).json()["query"]["prefixsearch"]
+    seasons = sorted({int(m.group(1)) for p in pages if (m := re.fullmatch(r"MPL/Indonesia/Season (\d+)/Regular Season", p["title"]))})
+    if not seasons: return None
+    time.sleep(31)    # Liquipedia API terms: one parse request per 30 seconds
+    j = requests.get(api, headers=H, timeout=40, params={"action": "parse", "page": f"MPL/Indonesia/Season {seasons[-1]}/Regular Season", "prop": "text", "format": "json"}).json()
+    t = BeautifulSoup(j["parse"]["text"]["*"], "html.parser").select_one("table.table2__table")
+    rows = t.select("tr[data-toggle-area-content]") if t else []
+    if not rows: return None
+    last = max(rows, key=lambda r: int(r["data-toggle-area-content"]))["data-toggle-area-content"]
+    out = []
+    for r in (r for r in rows if r["data-toggle-area-content"] == last):
+        c = r.find_all("td")
+        if len(c) >= 6: out.append((c[0].get_text(strip=True), c[2].get("aria-label") or c[2].get_text(" ", strip=True), c[3].get_text(" ", strip=True), c[5].get_text(strip=True)))
+    return {"season": seasons[-1], "rows": out} if out else None
+
 def esports():
     E = CFG.get("esports") or {}; hl = [h.lower() for h in E.get("highlight", [])]; n = E.get("per_list", 5); out = {}
     first = True
@@ -300,6 +342,8 @@ def esports():
     try:
         if E.get("valorant_news"): out["_news"] = rss([{"name": "VLR.gg", "url": E["valorant_news"]}], 4)
     except Exception: pass
+    if E.get("mpl_id", True):   # waits 31 s inside, before its parse request
+        out["_mpl"] = remember("Liquipedia MPL ID", mpl_id_standings)
     return out
 
 def calendar():
@@ -456,6 +500,17 @@ def almanac():
     except Exception as ex: print(f"[warn] horoscope: {ex}", file=sys.stderr)
     return a
 
+def briefing(heads):
+    """'Today in 60 seconds': five one-line takeaways from the day's headlines. None without an AI key."""
+    if not ai_provider()[1] or not heads: return None
+    t = llm("You write the 'Today in 60 seconds' box of a morning newspaper for a reader in Bali, Indonesia. "
+            "From these headlines, write exactly 5 bullet points covering the most important news, world first, then Indonesia, then tech. "
+            "Each bullet is one plain sentence of at most 16 words, states the fact, no opinion, no emoji, no markdown. "
+            "Output only the 5 lines, each starting with '- '.\n\n" + "\n".join(heads), 400)
+    lines = [re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", l).replace("**", "").strip() for l in (t or "").splitlines()]
+    lines = [l for l in lines if len(l) > 15][:5]
+    return lines if len(lines) >= 3 else None
+
 def video_ideas(heads):
     if not ai_provider()[1]: return None
     t = claude("You help a short-form video creator. From these headlines give 4 punchy video ideas, each a numbered line with a one-line hook. Plain text.\n\n" + "\n".join(heads))
@@ -510,6 +565,9 @@ img.qr{{width:.34in;height:.34in;flex:none}} .it{{display:flex;gap:4px;align-ite
 .quote{{font:italic 600 12pt/1.2 Playfair;text-align:center;margin:4px 0 2px}}
 .big{{font:900 17pt Playfair;text-align:center;line-height:1}}
 .won{{font:italic 900 15pt/1.1 Playfair}}
+.story{{font-size:6.6pt;line-height:1.32}} .story p{{margin-bottom:3px;text-indent:8px}} .story p:first-child{{text-indent:0}}
+.aq>div{{display:flex;justify-content:space-between}} .aq{{border-top:.5px solid #000;margin-top:2px;padding-top:1.5px;font-size:5.4pt}}
+.b60{{margin:4px 0 0}} .b60i{{padding:1px 0 1px 7px;text-indent:-7px;border-bottom:.5px dotted #888;font-size:6.1pt}} .b60i:before{{content:"■ ";font-size:4.5pt;vertical-align:1px}} .b60i:last-child{{border:none}}
 .pn{{font:italic 4.9pt/1.25 Serif;color:#222;border-top:.5px solid #000;margin-top:3px;padding-top:1.5px}} .pn b{{font:700 4.6pt Serif;letter-spacing:.07em;text-transform:uppercase;font-style:normal}}
 """
 PAGE_TOTAL = [0]
@@ -523,10 +581,48 @@ def fdate(iso):
     try: return dt.datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(TZ).strftime("%a, %b %d · %I:%M %p").replace(" 0", " ")
     except Exception: return iso[:10]
 
+# ---------------- full stories ----------------
+STORIES = []   # (item, paragraphs), in the order they were linked; each gets a page at the back
+STORY_UA = {"User-Agent": "Mozilla/5.0 (X11; Linux aarch64) DailyTribune/1.0 (personal e-ink newspaper)"}
+
+def full_story(it, max_words=950):
+    """Article text as paragraphs, or None when the page has no usable text (paywall, video, blocked)."""
+    import trafilatura
+    r = requests.get(it["link"], headers=STORY_UA, timeout=20); r.raise_for_status()
+    t = trafilatura.extract(r.text, include_comments=False, include_tables=False, favor_precision=True) or ""
+    paras, n = [], 0
+    for p in (p.strip() for p in t.split("\n")):
+        w = len(p.split())
+        if w < 6 or p.lower().startswith(("- published", "published", "image caption", "image source", "watch:", "read more", "baca juga")): continue
+        paras.append(p); n += w
+        if n >= max_words: break
+    return paras if n >= 150 else None
+
+def story(it):
+    """(href, html) for a headline: a jump to its full-story page when the text could be fetched, else the web link."""
+    k = next((i for i, (s, _) in enumerate(STORIES) if s is it or s["link"] == it["link"]), None)
+    if k is None and it.get("link"):
+        try: paras = full_story(it)
+        except Exception as ex: print(f"[warn] full story {it['src']}: {str(ex)[:100]}", file=sys.stderr); paras = None
+        if paras: STORIES.append((it, paras)); k = len(STORIES) - 1
+    if k is None: return it.get("link", ""), ""
+    return f"#s{k}", f'<div class="src" style="margin-top:1px"><a href="#s{k}">Full story, page @@S{k}@@ ›</a></div>'
+
+def story_pages():
+    out = []
+    for k, (it, paras) in enumerate(STORIES):
+        b = (run_head() + f'<div id="s{k}">{chip(it["src"])}</div><h1 style="font-size:12pt">{esc(it["title"])}</h1>'
+             + (f'<div class="dek">{esc(clip(it["sum"], 200))}</div>' if it["sum"] else "")
+             + f'<div class="cols story" lang="{"id" if it["src"] in ("Antara", "Antara Bali", "BBC Indonesia", "CNBC Indonesia") else "en"}">' + "".join(f'<p class="fit">{esc(p)}</p>' for p in paras) + "</div>"
+             + f'<div class="it" style="border:none;margin-top:3px">{qr_img(it["link"])}<div class="cap">Continue reading or see photos at {esc(it["src"])}: scan the code. '
+               f'Text fetched for personal reading.</div></div>')
+        out.append((f"Story: {it['src']}", b))
+    return out
+
 def build_pages():
     got = {}
     cached = lambda label, fn, **kw: (lambda: remember(label, fn, **kw))   # sources that fall back to their last good result
-    for name, fn in (("wx", cached("Weather", weather)), ("cal", calendar), ("sp", sports), ("ig", instagram), ("comic", cached("xkcd", xkcd)),
+    for name, fn in (("wx", cached("Weather", weather)), ("air", cached("Air quality", air)),("cal", calendar), ("sp", sports), ("ig", instagram), ("comic", cached("xkcd", xkcd)),
                      ("alm", almanac), ("mk", markets), ("bd", cached("Badminton", badminton, good=lambda v: v["champs"] or v["next"])), ("es", esports)):
         try: got[name] = fn()
         except Exception as ex: print(f"[warn] {name}: {ex}", file=sys.stderr); got[name] = None
@@ -543,7 +639,8 @@ def build_pages():
     # ---- The World
     if len(news) > 3:
         lead = news[1]; ph = photo_uri(lead["img"], 600) if lead["img"] else None
-        top = (f'<div class="grid g2"><div>{chip(lead["src"])}<h2>{link(lead["link"], esc(lead["title"]))}</h2><div class="dek">{esc(clip(lead["sum"], 230))}</div>'
+        href, more = story(lead)
+        top = (f'<div class="grid g2"><div>{chip(lead["src"])}<h2>{link(href, esc(lead["title"]))}</h2><div class="dek">{esc(clip(lead["sum"], 230))}</div>{more}'
                f'</div><div>{"<img class=photo src=" + chr(34) + ph + chr(34) + "/>" if ph else ""}</div></div>')
         cells = "".join(f'<div class="fit" style="break-inside:avoid;margin-bottom:4px;padding-bottom:3px;border-bottom:.5px solid #000"><div style="display:flex;gap:4px"><div style="flex:1">{chip(n["src"])}'
                         f'<h4>{link(n["link"], esc(clip(n["title"], 85)))}</h4><div>{esc(clip(n["sum"], 85))}</div></div>{qr_img(n["link"])}</div></div>' for n in news[2:10])
@@ -558,8 +655,9 @@ def build_pages():
         b = run_head() + title("Nusantara", "Kabar Indonesia dan Bali,<br/>untuk pagi ini.")
         if lead:
             ph = photo_uri(lead["img"], 500) if lead["img"] else None
-            b += (f'<div class="grid" style="grid-template-columns:{"1.4fr 1fr" if ph else "1fr"}"><div>{chip(lead["src"])}<h2>{link(lead["link"], esc(lead["title"]))}</h2>'
-                  f'<div class="dek">{esc(clip(lead["sum"], 190))}</div></div>' + (f'<div><img class="photo" src="{ph}"/></div>' if ph else "") + "</div>")
+            href, more = story(lead)
+            b += (f'<div class="grid" style="grid-template-columns:{"1.4fr 1fr" if ph else "1fr"}"><div>{chip(lead["src"])}<h2>{link(href, esc(lead["title"]))}</h2>'
+                  f'<div class="dek">{esc(clip(lead["sum"], 190))}</div>{more}</div>' + (f'<div><img class="photo" src="{ph}"/></div>' if ph else "") + "</div>")
         rest = [n for n in national if n is not lead][:4]
         b += sec("Indonesia", "Nasional") + '<div class="brief">' + "".join(f'<div class="fit">{chip(n["src"])}<h4>{link(n["link"], esc(clip(n["title"], 85)))}</h4></div>' for n in rest) + "</div>"
         b += sec("Bali", "Pulau Dewata") + "".join(f'<div class="it fit">{"<div style=flex:1>" + chip(n["src"]) + "<h4>" + link(n["link"], esc(clip(n["title"], 95))) + "</h4><div>" + esc(clip(n["sum"], 80)) + "</div></div>"}{qr_img(n["link"])}</div>' for n in bali[:4])
@@ -574,7 +672,7 @@ def build_pages():
             f0 = tech[0]; ph = photo_uri(f0["img"], 500) if f0["img"] else None
             b += sec("Your Beat", "Tech & creators")
             b += (f'<div class="grid" style="grid-template-columns:{"1fr 1.3fr" if ph else "1fr"}">' + (f'<div><img class="photo" src="{ph}"/><div class="cap"><b>Image</b> · {esc(f0["src"])}</div></div>' if ph else "")
-                  + f'<div>{chip(f0["src"])}<h3>{link(f0["link"], esc(f0["title"]))}</h3><div>{esc(clip(f0["sum"], 260))}</div></div></div>')
+                  + f'<div>{chip(f0["src"])}<h3>{link(story(f0)[0], esc(f0["title"]))}</h3><div>{esc(clip(f0["sum"], 260))}</div>{story(f0)[1]}</div></div>')
             b += sec("In Brief") + '<div class="brief">' + "".join(
                 f'<div>{chip(n["src"])}<h4>{link(n["link"], esc(clip(n["title"], 80)))}</h4><div>{esc(clip(n["sum"], 110))}</div></div>' for n in tech[1:6]) + "</div>"
         P.append(("The Wire", b))
@@ -614,7 +712,7 @@ def build_pages():
         if bd["news"] and bd.get("news_is_badminton"):
             b += sec("Badminton news", "Antara") + "".join(
                 f'<div class="it">{"<div style=flex:1><h4>" + link(n["link"], esc(clip(n["title"], 90))) + "</h4></div>"}{qr_img(n["link"])}</div>' for n in bd["news"][:3])
-        b += '<div class="cap" style="margin-top:3px">Results: Wikipedia (CC BY-SA) · News: Antara</div>'
+        b += '<div class="cap" style="margin-top:3px">★ Indonesian winner · Results: Wikipedia (CC BY-SA) · News: Antara</div>'
         P.append(("Courtside", b))
     # ---- Esports
     es = got.get("es")
@@ -625,13 +723,18 @@ def build_pages():
             if game.startswith("_"): continue
             b += sec(game, "Upcoming & results")
             if d["up"]:
-                b += "".join(f'<div class="row"><span>{"<b>" if r["hot"] else ""}{esc(r["a"])} vs {esc(r["b"])}{"</b>" if r["hot"] else ""} <span class="src">{esc(clip(r["tour"], 26))}</span></span><span class="src">{esc(tm(r["ts"]))}</span></div>' for r in d["up"])
+                b += "".join(f'<div class="row fit"><span>{"<b>" if r["hot"] else ""}{esc(r["a"])} vs {esc(r["b"])}{"</b>" if r["hot"] else ""} <span class="src">{esc(clip(r["tour"], 26))}</span></span><span class="src">{esc(tm(r["ts"]))}</span></div>' for r in d["up"])
             if d["done"]:
                 b += '<div class="src" style="margin-top:2px">Recent results</div>' + "".join(
-                    f'<div class="row"><span>{"<b>" if int(r["sa"]) > int(r["sb"]) else ""}{esc(r["a"])}{"</b>" if int(r["sa"]) > int(r["sb"]) else ""} <b>{r["sa"]}–{r["sb"]}</b> {"<b>" if int(r["sb"]) > int(r["sa"]) else ""}{esc(r["b"])}{"</b>" if int(r["sb"]) > int(r["sa"]) else ""}</span><span class="src">{esc(clip(r["tour"], 24))}</span></div>' for r in d["done"])
+                    f'<div class="row fit"><span>{"<b>" if int(r["sa"]) > int(r["sb"]) else ""}{esc(r["a"])}{"</b>" if int(r["sa"]) > int(r["sb"]) else ""} <b>{r["sa"]}–{r["sb"]}</b> {"<b>" if int(r["sb"]) > int(r["sa"]) else ""}{esc(r["b"])}{"</b>" if int(r["sb"]) > int(r["sa"]) else ""}</span><span class="src">{esc(clip(r["tour"], 24))}</span></div>' for r in d["done"])
             if not d["up"] and not d["done"]: b += "<i>No matches listed right now.</i>"
+        if es.get("_mpl"):
+            hl = [h.lower() for h in (CFG.get("esports") or {}).get("highlight", [])]
+            b += sec(f"MPL ID Season {es['_mpl']['season']}", "Regular season") + '<div class="brief">' + "".join(
+                f'<div style="display:flex;justify-content:space-between;margin:0;padding:.6px 0"><span><b>{esc(r)}</b> {"<b>" if any(h in t_.lower() for h in hl) else ""}{esc(clip(t_, 22))}{"</b>" if any(h in t_.lower() for h in hl) else ""}</span>'
+                f'<span class="src">{esc(m)} · {esc(p)} pts</span></div>' for r, t_, m, p in es["_mpl"]["rows"]) + "</div>"
         if es.get("_news"):
-            b += sec("Valorant news", "VLR.gg") + "".join(f'<div class="it fit"><div style="flex:1"><h4>{link(n["link"], esc(clip(n["title"], 95)))}</h4></div></div>' for n in es["_news"][:3])
+            b += '<div class="fitgroup">' + sec("Valorant news", "VLR.gg") + "".join(f'<div class="it fit"><div style="flex:1"><h4>{link(n["link"], esc(clip(n["title"], 95)))}</h4></div></div>' for n in es["_news"][:3]) + "</div>"
         b += f'<div class="cap" style="margin-top:3px">Match data: Liquipedia (CC BY-SA 3.0) · times in {esc(CFG["timezone"])}</div>'
         P.append(("The Arena", b))
     # ---- Bleachers
@@ -687,28 +790,38 @@ def build_pages():
     left = ""
     if lead:
         ph = photo_uri(lead["img"]) if lead["img"] else None
-        left = (f'{chip("Top story · " + lead["src"])}<h1>{link(lead["link"], esc(lead["title"]))}</h1>' + (f'<img class="photo" src="{ph}"/><div class="cap"><b>Photo</b> · {esc(lead["src"])}</div>' if ph else "")
-                + f'<div class="dek" style="font-style:normal">{esc(clip(lead["sum"], 380))}</div><div class="src">{link(lead["link"], "Full story ›")}</div>')
+        href, more = story(lead)
+        left = (f'{chip("Top story · " + lead["src"])}<h1>{link(href, esc(lead["title"]))}</h1>' + (f'<img class="photo" src="{ph}"/><div class="cap"><b>Photo</b> · {esc(lead["src"])}</div>' if ph else "")
+                + f'<div class="dek" style="font-style:normal">{esc(clip(lead["sum"], 240 if more else 380))}</div>' + (more or f'<div class="src">{link(lead["link"], "Full story online ›")}</div>'))
     right = ""
     if wx:
         right += (f'<div class="box"><div class="bt">{esc(wx["city"])}</div><div style="display:flex;align-items:center;gap:6px"><span class="temp">{wx["now"]}°</span>'
                   f'<span>{esc(wx["desc"])}<br/>Hi {wx["hi"]}° / Lo {wx["lo"]}°<br/>Rain {wx["rain"]}%</span></div>'
-                  '<div class="hrs">' + "".join(f'<div>{h}<span>{ic}</span>{t}°</div>' for h, t, ic in wx["hours"]) + "</div></div>")
+                  '<div class="hrs">' + "".join(f'<div>{h}<span>{ic}</span>{t}°</div>' for h, t, ic in wx["hours"]) + "</div>"
+                  + (f'<div class="aq"><div><span>Air quality</span><span><b>{aq["aqi"]}</b> {esc(aq["aqi_label"])}</span></div>'
+                     f'<div><span>UV peak {aq["uv_peak"]}</span><span><b>{aq["uv"]}</b> {esc(aq["uv_label"])}</span></div></div>' if (aq := got.get("air")) else "")
+                  + "</div>")
     toc = "".join(f'<a href="#p{i+2}"><span>{esc(n)}</span><span>{i+2}</span></a>' for i, (n, _) in enumerate(P))
+    if STORIES: toc += f'<a href="#p{len(P)+2}"><span>Full stories</span><span>{len(P)+2}</span></a>'
     right += f'<div class="box toc"><div class="bt">Inside</div>{toc}</div>'
     also = news[10:13] + tech[7:10]
-    alsoh = (sec("Also today", "Tap or scan") + '<div class="brief">' + "".join(
-        f'<div class="fit" style="display:flex;gap:4px">{"<div>" + chip(n["src"]) + "<h4>" + link(n["link"], esc(clip(n["title"], 80))) + "</h4></div>"}{qr_img(n["link"])}</div>' for n in also) + "</div>") if also else ""
-    front += f'<div class="grid g2"><div>{left}</div><div class="vr">{right}</div></div>' + alsoh
+    alsoh = ('<div class="fitgroup">' + sec("Also today", "Tap or scan") + '<div class="brief">' + "".join(
+        f'<div class="fit" style="display:flex;gap:4px">{"<div>" + chip(n["src"]) + "<h4>" + link(n["link"], esc(clip(n["title"], 80))) + "</h4></div>"}{qr_img(n["link"])}</div>' for n in also) + "</div></div>") if also else ""
+    try: brief = briefing([n["title"] for n in news[:10]] + [n["title"] for n in (ind or [])[:6]] + [n["title"] for n in tech[:4]])
+    except Exception as ex: print(f"[warn] briefing: {ex}", file=sys.stderr); brief = None
+    briefh = (f'<div class="box b60"><div class="bt">Today in 60 seconds</div>' + "".join(f'<div class="b60i">{esc(l)}</div>' for l in brief) + "</div>") if brief else ""
+    front += f'<div class="grid g2"><div>{left}</div><div class="vr">{right}</div></div>' + briefh + alsoh
     front += f'<div class="pn"><b>Printer\'s note</b> · {esc(printers_note())}</div>'
     print(f"[note] {printers_note()}", file=sys.stderr)
-    pages = [("Front", front)] + P
+    pages = [("Front", front)] + P + story_pages()
     total = len(pages)
     out = []
     for i, (n, b) in enumerate(pages, 1):
         nxt = f'<a href="#p{i+1}">{esc(pages[i][0])} →</a>' if i < total else "<span style='border:none'></span>"
         out.append(f'<section class="page" id="p{i}"><div class="pb">{b}</div><div class="ft"><span>No. 1 · Printed at home</span><span style="border:none">{i} / {total}</span>{nxt}</div></section>')
-    return "".join(out), total
+    doc = "".join(out)
+    for k in range(len(STORIES)): doc = doc.replace(f"@@S{k}@@", str(len(P) + 2 + k))   # story pages follow the sections
+    return doc, total
 
 def write_opds(outdir):
     """Backup delivery: an OPDS catalog KOReader can browse (Search > OPDS catalog). Links are relative to opds.xml."""
@@ -735,7 +848,7 @@ def main():
     ensure_fonts()
     body, n = build_pages()
     outdir = os.path.join(HERE, "out"); os.makedirs(outdir, exist_ok=True)
-    doc = f'<!DOCTYPE html><html><head><meta charset="utf-8"><title>{esc(CFG["paper_name"])} {NOW:%Y-%m-%d}</title><style>{CSS}</style></head><body>{body}</body></html>'
+    doc = f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>{esc(CFG["paper_name"])} {NOW:%Y-%m-%d}</title><style>{CSS}</style></head><body>{body}</body></html>'
     hp = os.path.join(HERE, "paper.html"); open(hp, "w", encoding="utf-8").write(doc)
     from playwright.sync_api import sync_playwright
     pdf = os.path.join(outdir, f"tribune-{NOW:%Y-%m-%d}.pdf")
@@ -746,6 +859,7 @@ def main():
             if (!items.length) break;
             items[items.length - 1].remove(); k++;
         }
+        pb.querySelectorAll('.fitgroup').forEach(g => { if (!g.querySelector('.fit')) g.remove(); });   // no heading without items
         return [i + 1, k];
     }).filter(x => x[1] > 0)"""
     with sync_playwright() as p:
