@@ -310,21 +310,26 @@ def briefing(heads):
     return lines if len(lines) >= 3 else None
 
 def html_paras(body, max_words=700):
-    """Readable paragraphs from a feed item's HTML (no images, buttons, or 'read more' links)."""
+    """Readable paragraphs from a feed item's HTML (no images, buttons, or 'read more' links).
+    Line breaks are kept, so poems stay poems: <pre> blocks and <br> become newlines, and a short stanza counts as a paragraph."""
     from bs4 import BeautifulSoup
     soup = BeautifulSoup(body, "html.parser")
-    for t in soup(["figure", "button", "svg", "script", "style", "hr", "picture", "iframe"]): t.decompose()
+    for t in soup(["figure", "button", "svg", "script", "style", "hr", "picture", "iframe", "label"]): t.decompose()
+    for br in soup.find_all("br"): br.replace_with("\n")
+    tidy = lambda t: "\n".join(l for l in (re.sub(r"[ \t]+", " ", x).strip() for x in t.split("\n")) if l)
     out, n = [], 0
-    for el in soup.find_all(["p", "h2", "h3", "blockquote", "li"]):
-        t = re.sub(r"\s+", " ", el.get_text(" ", strip=True)).strip()
-        if len(t.split()) < 6 or t.lower().startswith(("read more", "subscribe", "share ", "get the app")): continue
-        out.append(t); n += len(t.split())
+    for el in soup.find_all(["pre", "p", "h2", "h3", "blockquote", "li"]):
+        if el.name == "pre": chunks = [tidy(c) for c in re.split(r"\n\s*\n", el.get_text())]
+        else: chunks = [tidy(el.get_text(" ", strip=True))]
+        for t in chunks:
+            if not t or (len(t.split()) < 6 and "\n" not in t) or t.lower().startswith(("read more", "subscribe", "share ", "get the app", "forwarded this email", "view in browser", "unsubscribe", "this post is public", "watch on youtube", "★")): continue
+            out.append(t); n += len(t.split())
         if n >= max_words: break
     return out
 
 def subtitle(raw):
     t = re.sub(r"^(Listen|Watch|Read) now \| ", "", strip_tags(raw))
-    return t if len(re.sub(r"\W", "", t)) >= 8 else ""      # some feeds only have "..."
+    return "" if len(re.sub(r"\W", "", t)) < 8 or re.match(r"(?i)(watch|listen|read) (on|now|and)", t) else t    # some feeds only have "..." or a "watch on YouTube" line
 
 def substack():
     """Newest post of each configured Substack publication, from its public RSS feed.
@@ -340,6 +345,9 @@ def substack():
             body = e.content[0].value if e.get("content") else e.get("summary", "")
             paid = bool(re.search(r"Read more\s*</a>\s*</p>\s*$", body.strip()))
             paras = html_paras(body)
+            norm = lambda t: re.sub(r"\W+", " ", t).strip().lower()
+            tn = norm(strip_tags(e.title))
+            paras = [x for x in paras if not (len(norm(x)) < len(tn) + 60 and norm(x).startswith(tn))]
             when = dt.datetime(*e.published_parsed[:6]) if e.get("published_parsed") else NOW
             return {"name": p.get("name") or strip_tags(d.feed.get("title", "Substack")), "title": strip_tags(e.title),
                     "sub": subtitle(e.get("summary", "")), "link": e.link,
@@ -445,7 +453,7 @@ a{color:inherit;text-decoration:none}
 .day{display:flex;gap:24px;padding:14px 0;border-bottom:2px solid #999;font:36px/1.2 Serif} .day b{width:200px;flex:none}
 /* story pages */
 .sthead{display:flex;flex-direction:column;gap:12px;padding:20px 0 16px;border-bottom:2px solid #000} .sthead .dek{font-style:italic;color:#333}
-.art{padding-top:20px} .art p{font:34px/1.34 Serif;margin-bottom:16px}
+.art{padding-top:20px} .art p{font:34px/1.34 Serif;margin-bottom:16px;white-space:pre-line}
 .cont{display:flex;gap:22px;align-items:center;padding-top:26px} .cont .qr{width:110px;height:110px} .cont .cap{font-size:30px}
 """
 
@@ -530,7 +538,7 @@ def story_pages():
              f'<div class="sthead" id="s{k}">{chip(it["src"])}<div class="hl">{esc(it["title"])}</div>'
              + (f'<div class="dek">{esc(clip(it["sum"], 160))}</div>' if it.get("sum") else "") + '</div>'
              '<div class="art">' + "".join(f'<p{"" if i == 0 else " class=fit"}>{esc(p)}</p>' for i, p in enumerate(paras)) + '</div>'
-             f'<div class="cont">{qr_img(it["link"], 110)}<div class="cap">Read the rest online: scan the code. Text from {esc(it["src"])}, fetched for personal reading.</div></div>')
+             f'<div class="cont">{qr_img(it["link"], 110)}<div class="cap">Read it online or see more: scan the code. Text from {esc(it["src"])}, for personal reading.</div></div>')
         out.append((f"Story: {it['src']}", b, "FULL STORIES" if k == 0 else "NEXT STORY", "PREV STORY"))
     return out
 
@@ -611,7 +619,7 @@ def sec_substack(posts):
     if not posts: return None
     b = ""
     for p in posts[:3]:
-        free = not p["paid"] and p["words"] >= 150
+        free = not p["paid"] and p["words"] >= 20     # a poem is short but it is the whole post
         it = {"src": p["name"], "title": p["title"], "sum": p["sub"], "link": p["link"]}
         if free: href, more = story(it, p["paras"])
         else: href, more = p["link"], '<div class="more">Preview only · scan to read</div>'
