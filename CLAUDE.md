@@ -16,7 +16,11 @@ Host-specific details (SSH alias, server quirks) live in `CLAUDE.local.md`, whic
 
 ## Conventions
 - One section = one fixed page. Content must fit; the build prints `[OVERFLOW] page N` when it doesn't — trim items, never let it clip.
-- Every data source fails soft: wrap in try/except, print `[warn] <source>: ...`, and skip the section.
+- Every data source fails soft. Fetch it through `remember(label, fn, ...)`: it caches the last good result in `cache/`
+  (git-ignored) and reuses it for up to 48 h when the fetch fails or comes back empty. Its status feeds the front-page
+  printer's note, so give each source a short readable label. Cached data goes through JSON: tuples come back as lists,
+  dates are handled, other objects are not.
+- Optional list items carry `class="fit"`; the build drops the bottom-most ones on a page that is too tall.
 - Liquipedia API: one `action=parse` request per 30 s (their terms) — keep the `time.sleep(31)`.
 - Never write secrets (API keys, the URL token, server IPs) into tracked files.
 - Plugin code: check KOReader's own source on the device (`/mnt/us/koreader/frontend/...`) before using an API; syntax-check with LuaJIT.

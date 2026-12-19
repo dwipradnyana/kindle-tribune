@@ -148,8 +148,10 @@ This is a **personal-use** project: it reformats publicly available feeds for on
 
 | Symptom | Check |
 |---|---|
-| A section is missing | `tail -n 30 build.log` on the server — look for `[warn] <source>` (often a site blocking server IPs) |
-| `[OVERFLOW] page N` in the log | Too much content for that page; reduce item counts for that section |
+| Is today's paper complete? | Read the **printer's note** at the bottom of the front page: build time, and any source that is missing or showing earlier data |
+| A section shows old data | The source failed, so the paper reused its last good result (kept in `cache/`, up to 48 h). The log shows `[stale] <source>` |
+| A section is missing | `tail -n 30 build.log` on the server — look for `[warn] <source>` (often a site blocking server IPs) and no cache younger than 48 h |
+| `[OVERFLOW] page N` in the log | Too much content even after auto-fit (`[fit]` lines) dropped the optional items; reduce item counts for that section |
 | Kindle didn't update | `tribune/log.txt` on the Kindle; Daily Tribune → Status; Kindle must be asleep, not powered off |
 | Download fails | URL must end with `/`, use port 8090, and the firewall rule must be open |
 | AI page missing | Key not set, or free-tier quota hit — the log shows which model was tried |

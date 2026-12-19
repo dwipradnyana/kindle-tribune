@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Designed newspaper PDF for a Kindle Paperwhite (6.8"). Pages are fixed: one section = one page."""
-import base64, datetime as dt, hashlib, html, io, os, re, sys, time
+import base64, datetime as dt, hashlib, html, io, json, os, re, sys, time
 import feedparser, qrcode, requests, yaml
 from PIL import Image, ImageOps
 from zoneinfo import ZoneInfo
@@ -52,6 +52,56 @@ def photo_uri(url, w=700, art=False):
     except Exception as ex:
         print(f"[warn] photo: {ex}", file=sys.stderr); return None
 
+# ---------------- last-good cache ----------------
+CACHE_DIR = os.path.join(HERE, "cache")
+CACHE_MAX_AGE_H = 48
+SRC = {}   # source label -> ("ok",) | ("stale", hours_old) | ("failed",); shown in the printer's note
+def _enc(o):
+    if isinstance(o, dt.date): return {"__date__": o.isoformat()}
+    raise TypeError(f"not JSON serializable: {type(o)}")
+def _dec(d): return dt.date.fromisoformat(d["__date__"]) if set(d) == {"__date__"} else d
+
+def remember(label, fn, *a, good=bool):
+    """Run fn(*a) and keep its last good result in cache/. When it fails or comes back empty,
+    reuse the cached result if it is at most CACHE_MAX_AGE_H old. Returns None if there is nothing."""
+    path = os.path.join(CACHE_DIR, re.sub(r"[^\w.-]+", "_", label.lower()) + ".json")
+    try:
+        v = fn(*a); err = "empty result"
+        if v and good(v):
+            os.makedirs(CACHE_DIR, exist_ok=True)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f: json.dump({"ts": time.time(), "data": v}, f, default=_enc)
+            os.replace(tmp, path); SRC[label] = ("ok",); return v
+    except Exception as ex: err = str(ex)[:120]
+    try:
+        with open(path, encoding="utf-8") as f: c = json.load(f, object_hook=_dec)
+        age = (time.time() - c["ts"]) / 3600
+        if age <= CACHE_MAX_AGE_H:
+            print(f"[stale] {label}: {err}; using data from {age:.0f}h ago", file=sys.stderr)
+            SRC[label] = ("stale", age); return c["data"]
+    except FileNotFoundError: pass
+    except Exception as ex: print(f"[warn] cache {label}: {ex}", file=sys.stderr)
+    print(f"[warn] {label}: {err}", file=sys.stderr); SRC[label] = ("failed",); return None
+
+def printers_note():
+    """One line for the front page: when it was built and which sources were not fresh."""
+    def names(labels):   # "Yahoo Apple", "Yahoo Tesla" -> "Yahoo ×2"
+        groups = {}
+        for l in labels: groups.setdefault(l.split()[0], []).append(l)
+        xs = [g[0] if len(g) == 1 else f"{k} ×{len(g)}" for k, g in groups.items()]
+        return ", ".join(xs[:6]) + (f" +{len(xs) - 6} more" if len(xs) > 6 else "")
+    stale = [k for k, v in SRC.items() if v[0] == "stale"]
+    failed = [k for k, v in SRC.items() if v[0] == "failed"]
+    fresh = len(SRC) - len(stale) - len(failed)
+    parts = [f"Printed {NOW:%H:%M} {NOW:%Z}"]
+    if not stale and not failed: parts.append(f"all {fresh} sources fresh")
+    elif not fresh and stale: parts.append(f"offline: everything is from the last good build ({max(SRC[k][1] for k in stale):.0f}h ago)")
+    else:
+        parts.append(f"{fresh} of {len(SRC)} sources fresh")
+        if stale: parts.append(f"earlier data (up to {max(SRC[k][1] for k in stale):.0f}h old): {names(stale)}")
+    if failed: parts.append("missing: " + names(failed))
+    return " · ".join(parts) + "."
+
 # ---------------- data ----------------
 def weather():
     L = CFG["location"]
@@ -68,21 +118,23 @@ def weather():
             "hi": round(d["temperature_2m_max"][0]), "lo": round(d["temperature_2m_min"][0]), "rain": d["precipitation_probability_max"][0],
             "sunset": d["sunset"][0][-5:], "hours": [(f"{(h%12) or 12}{'A' if h<12 else 'P'}", round(t), icon(c)) for h, t, c in hrs]}
 
+def rss_feed(f, n):
+    out = []
+    d = feedparser.parse(get(f["url"]).content)
+    for e in d.entries[:n]:
+        img = None
+        for k in ("media_thumbnail", "media_content"):
+            if e.get(k): img = e[k][-1].get("url"); break
+        if not img:
+            for l in e.get("links", []):
+                if l.get("type", "").startswith("image"): img = l["href"]
+        out.append({"src": f["name"], "title": strip_tags(e.get("title", "")), "sum": strip_tags(e.get("summary", "")),
+                    "link": e.get("link", ""), "img": img})
+    return out
+
 def rss(feeds, n):
     out = []
-    for f in feeds:
-        try:
-            d = feedparser.parse(requests.get(f["url"], headers=UA, timeout=20).content)
-            for e in d.entries[:n]:
-                img = None
-                for k in ("media_thumbnail", "media_content"):
-                    if e.get(k): img = e[k][-1].get("url"); break
-                if not img:
-                    for l in e.get("links", []):
-                        if l.get("type", "").startswith("image"): img = l["href"]
-                out.append({"src": f["name"], "title": strip_tags(e.get("title", "")), "sum": strip_tags(e.get("summary", "")),
-                            "link": e.get("link", ""), "img": img})
-        except Exception as ex: print(f"[warn] feed {f['name']}: {ex}", file=sys.stderr)
+    for f in feeds: out += remember(f["name"], rss_feed, f, n) or []
     return out
 
 def interleave(items, n):
@@ -235,8 +287,11 @@ def esports():
         if not first: time.sleep(31)    # Liquipedia API terms: one parse request per 30 seconds
         first = False
         try:
-            up, done = liquipedia_matches(wiki)
-            hot = lambda r: any(h in (r["fa"] + " " + r["fb"] + " " + r["a"] + " " + r["b"]).lower() for h in hl)
+            res = remember(f"Liquipedia {wiki}", liquipedia_matches, wiki, good=lambda v: v[0] or v[1])
+            if not res: continue
+            up, done = res
+            up = [r for r in up if r["ts"] > NOW.timestamp() - 4 * 3600]   # cached lists may hold matches already played
+            hot =lambda r: any(h in (r["fa"] + " " + r["fb"] + " " + r["a"] + " " + r["b"]).lower() for h in hl)
             pick = lambda rows: sorted(rows, key=lambda r: (not hot(r),))[:n] if len(rows) > n else rows
             up_p = sorted(pick(up), key=lambda r: r["ts"]); done_p = sorted(pick(done), key=lambda r: -r["ts"])
             for r in up_p + done_p: r["hot"] = hot(r)
@@ -296,7 +351,15 @@ def ai_provider():
     return (p, os.environ.get(key, "")) if key else ("none", "")
 
 def llm(prompt, n=500):
-    """Free-tier friendly: keys come from environment variables, never from config.yaml."""
+    """Free-tier friendly: keys come from environment variables, never from config.yaml. Records its status for the printer's note."""
+    try:
+        t = _llm(prompt, n)
+        if t and SRC.get("AI") != ("failed",): SRC["AI"] = ("ok",)
+        return t
+    except Exception:
+        SRC["AI"] = ("failed",); raise
+
+def _llm(prompt, n=500):
     p, key = ai_provider()
     if not key: return None
     model = (CFG.get("ai") or {}).get("model", "")
@@ -344,26 +407,24 @@ QUOTES = [("The best way to predict the future is to invent it.", "Alan Kay"), (
 def markets():
     M = CFG.get("markets")
     if not M: return None
-    out = {"stocks": [], "crypto": [], "fx": []}
-    for st in M.get("stocks", []):
-        try:
-            r = get(f"https://query1.finance.yahoo.com/v8/finance/chart/{requests.utils.quote(st['symbol'])}", params={"range": "5d", "interval": "1d"}).json()["chart"]["result"][0]
-            cl = [c for c in r["indicators"]["quote"][0]["close"] if c is not None]
-            price = r["meta"]["regularMarketPrice"]; prev = cl[-2] if len(cl) > 1 else r["meta"].get("chartPreviousClose", price)
-            out["stocks"].append((st["label"], price, (price - prev) / prev * 100, r["meta"].get("currency", "")))
-        except Exception as ex: print(f"[warn] stock {st['symbol']}: {ex}", file=sys.stderr)
-    try:
+    out = {"stocks": [], "crypto": [], "fx": [], "fx_base": M.get("fx_base", "IDR")}
+    def stock(st):
+        r = get(f"https://query1.finance.yahoo.com/v8/finance/chart/{requests.utils.quote(st['symbol'])}", params={"range": "5d", "interval": "1d"}).json()["chart"]["result"][0]
+        cl = [c for c in r["indicators"]["quote"][0]["close"] if c is not None]
+        price = r["meta"]["regularMarketPrice"]; prev = cl[-2] if len(cl) > 1 else r["meta"].get("chartPreviousClose", price)
+        return (st["label"], price, (price - prev) / prev * 100, r["meta"].get("currency", ""))
+    def crypto():
         ids = ",".join(c["id"] for c in M.get("crypto", []))
         j = get("https://api.coingecko.com/api/v3/simple/price", params={"ids": ids, "vs_currencies": "usd,idr", "include_24hr_change": "true"}).json()
-        for c in M.get("crypto", []):
-            d = j[c["id"]]; out["crypto"].append((c["label"], d["usd"], d["idr"], d["usd_24h_change"]))
-    except Exception as ex: print(f"[warn] crypto: {ex}", file=sys.stderr)
-    try:
-        rates = get("https://open.er-api.com/v6/latest/USD").json()["rates"]; base = M.get("fx_base", "IDR")
-        for c in M.get("fx", []):
-            if c != base: out["fx"].append((c, rates[base] / rates[c]))
-        out["fx_base"] = base
-    except Exception as ex: print(f"[warn] fx: {ex}", file=sys.stderr)
+        return [(c["label"], j[c["id"]]["usd"], j[c["id"]]["idr"], j[c["id"]]["usd_24h_change"]) for c in M.get("crypto", [])]
+    def fx():
+        rates = get("https://open.er-api.com/v6/latest/USD").json()["rates"]; base = out["fx_base"]
+        return [(c, rates[base] / rates[c]) for c in M.get("fx", []) if c != base]
+    for st in M.get("stocks", []):
+        v = remember(f"Yahoo {st['label']}", stock, st)
+        if v: out["stocks"].append(v)
+    if M.get("crypto"): out["crypto"] = remember("CoinGecko", crypto) or []
+    if M.get("fx"): out["fx"] = remember("FX rates", fx) or []
     return out
 
 def almanac():
@@ -373,13 +434,14 @@ def almanac():
     except Exception as ex:
         print(f"[warn] quote: {ex}", file=sys.stderr)
         a["quote"] = QUOTES[NOW.toordinal() % len(QUOTES)]
-    try:
-        d = feedparser.parse(requests.get("https://www.merriam-webster.com/wotd/feed/rss2", headers=UA, timeout=20).content).entries[0]
+    def word():
+        d = feedparser.parse(get("https://www.merriam-webster.com/wotd/feed/rss2").content).entries[0]
         parts = [x.strip() for x in strip_tags(d.summary).split("•")]
         txt = parts[-1] if len(parts) > 1 else parts[0]
         txt = re.sub(r"^(adjective|noun|verb|adverb)\s*", lambda m: m.group(1) + " — ", txt)
-        a["word"] = (d.title, clip(txt.split("//")[0], 230), parts[1] if len(parts) > 2 else "")
-    except Exception as ex: print(f"[warn] word: {ex}", file=sys.stderr)
+        return (d.title, clip(txt.split("//")[0], 230), parts[1] if len(parts) > 2 else "")
+    w = remember("Word of the day", word)
+    if w: a["word"] = w
     try: a["prompt"] = claude(f"One short original journaling prompt for {NOW:%A, %B %d}. Output only the prompt.", 120)
     except Exception as ex: print(f"[warn] claude: {ex}", file=sys.stderr)
     try:
@@ -448,6 +510,7 @@ img.qr{{width:.34in;height:.34in;flex:none}} .it{{display:flex;gap:4px;align-ite
 .quote{{font:italic 600 12pt/1.2 Playfair;text-align:center;margin:4px 0 2px}}
 .big{{font:900 17pt Playfair;text-align:center;line-height:1}}
 .won{{font:italic 900 15pt/1.1 Playfair}}
+.pn{{font:italic 4.9pt/1.25 Serif;color:#222;border-top:.5px solid #000;margin-top:3px;padding-top:1.5px}} .pn b{{font:700 4.6pt Serif;letter-spacing:.07em;text-transform:uppercase;font-style:normal}}
 """
 PAGE_TOTAL = [0]
 def run_head(): return f'<div class="rh"><span class="n">{esc(CFG["paper_name"])}</span><span class="d">{NOW:%A, %B %d, %Y}</span></div>'
@@ -462,14 +525,15 @@ def fdate(iso):
 
 def build_pages():
     got = {}
-    for name, fn in (("wx", weather), ("cal", calendar), ("sp", sports), ("ig", instagram), ("comic", xkcd), ("alm", almanac), ("mk", markets), ("bd", badminton), ("es", esports)):
+    cached = lambda label, fn, **kw: (lambda: remember(label, fn, **kw))   # sources that fall back to their last good result
+    for name, fn in (("wx", cached("Weather", weather)), ("cal", calendar), ("sp", sports), ("ig", instagram), ("comic", cached("xkcd", xkcd)),
+                     ("alm", almanac), ("mk", markets), ("bd", cached("Badminton", badminton, good=lambda v: v["champs"] or v["next"])), ("es", esports)):
         try: got[name] = fn()
         except Exception as ex: print(f"[warn] {name}: {ex}", file=sys.stderr); got[name] = None
     wx, events, sp, ig, comics, alm = (got[k] for k in ("wx", "cal", "sp", "ig", "comic", "alm"))
     news = interleave(rss(CFG["news_feeds"], 12), 14)
     tech = interleave(rss(CFG.get("niche_feeds", []), 10), 10)
-    try: hnl = hn(6) if CFG.get("hacker_news") else []
-    except Exception as ex: print(f"[warn] hn: {ex}", file=sys.stderr); hnl = []
+    hnl = (remember("Hacker News", hn, 6) or []) if CFG.get("hacker_news") else []
     try: ideas = video_ideas([t["title"] for t in tech[:8]])
     except Exception as ex: print(f"[warn] ideas: {ex}", file=sys.stderr); ideas = None
 
@@ -634,8 +698,10 @@ def build_pages():
     right += f'<div class="box toc"><div class="bt">Inside</div>{toc}</div>'
     also = news[10:13] + tech[7:10]
     alsoh = (sec("Also today", "Tap or scan") + '<div class="brief">' + "".join(
-        f'<div style="display:flex;gap:4px">{"<div>" + chip(n["src"]) + "<h4>" + link(n["link"], esc(clip(n["title"], 80))) + "</h4></div>"}{qr_img(n["link"])}</div>' for n in also) + "</div>") if also else ""
+        f'<div class="fit" style="display:flex;gap:4px">{"<div>" + chip(n["src"]) + "<h4>" + link(n["link"], esc(clip(n["title"], 80))) + "</h4></div>"}{qr_img(n["link"])}</div>' for n in also) + "</div>") if also else ""
     front += f'<div class="grid g2"><div>{left}</div><div class="vr">{right}</div></div>' + alsoh
+    front += f'<div class="pn"><b>Printer\'s note</b> · {esc(printers_note())}</div>'
+    print(f"[note] {printers_note()}", file=sys.stderr)
     pages = [("Front", front)] + P
     total = len(pages)
     out = []
