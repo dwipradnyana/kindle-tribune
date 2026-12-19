@@ -10,6 +10,8 @@ Host-specific details (SSH alias, server quirks) live in `CLAUDE.local.md`, whic
 - `config.example.yaml` → copy to `config.yaml` (git-ignored). Keys for AI come from env vars, never from config.
 - `deploy/vps_setup.sh` — idempotent Ubuntu setup: venv, Chromium, systemd timer (07:45 in the paper's timezone),
   `python -m http.server` on port 8090 serving `public/<token>/ → out/`.
+- `deploy/update.sh` — `ExecStartPre` of the build: `git pull --ff-only` on the server. Deploying = `git push`.
+  Must never fail the build (always exit 0).
 - `kindle/tribune.koplugin` — KOReader plugin (Lua/LuaJIT). `kindle/settings.txt` is the template for `/mnt/us/tribune/settings.txt`.
 
 ## Conventions

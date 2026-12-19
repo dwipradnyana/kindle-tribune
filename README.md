@@ -42,6 +42,7 @@ build_epub.py           legacy EPUB builder (first version)
 config.example.yaml     copy to config.yaml and edit
 deploy/
   vps_setup.sh          one-command Ubuntu server setup (systemd timer + file server)
+  update.sh             git pull before each build (push-to-deploy)
   VPS_STEPS.md          step-by-step server guide
   KINDLE_SETUP.md       step-by-step Kindle guide
   requirements.txt
@@ -88,9 +89,10 @@ The AI only receives public headlines. Two small requests a day fit easily in Ge
 
 ## 3. Deploy the server
 
-On an Ubuntu server, from the project folder:
+On an Ubuntu server:
 ```bash
-bash deploy/vps_setup.sh
+git clone https://github.com/<you>/kindle-tribune.git ~/tribune
+cd ~/tribune && bash deploy/vps_setup.sh
 ```
 It installs everything, builds once, schedules the daily build at **07:45 in your configured timezone**, serves `out/` under a random
 secret path on port **8090**, and prints:
@@ -102,6 +104,10 @@ Kindle settings.txt:   url=http://IP:8090/<token>/
 ```
 Then open TCP 8090 in your cloud firewall (e.g. Oracle Security List). Full guide: [deploy/VPS_STEPS.md](deploy/VPS_STEPS.md).
 Optional AI: put `GEMINI_API_KEY=...` in the server's `.env` (created by the script, `chmod 600`).
+
+**Updating:** just `git push`. Each build first runs `deploy/update.sh` (`git pull --ff-only`, plus `pip install` if
+`requirements.txt` changed). A failed pull never stops the build; it uses the code already on the server.
+Note that this means whoever can push to your repo can run code on your server: keep the repo yours.
 
 ## 4. Set up the Kindle
 

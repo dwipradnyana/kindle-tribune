@@ -1,7 +1,9 @@
 #!/bin/bash
-# One-time VPS setup for the Daily Tribune. Run from inside the uploaded tribune/ folder:
-#     bash deploy/vps_setup.sh
+# One-time VPS setup for the Daily Tribune. Run from inside a git clone of the repo:
+#     git clone https://github.com/<you>/kindle-tribune.git ~/tribune
+#     cd ~/tribune && bash deploy/vps_setup.sh
 # Safe to run again (it updates, never wipes out/ or your key).
+# After this, every build first runs deploy/update.sh (git pull), so `git push` deploys.
 set -euo pipefail
 APP="$(cd "$(dirname "$0")/.." && pwd)"
 USER_NAME="$(whoami)"
@@ -11,9 +13,9 @@ cd "$APP"
 
 echo "==> 1/6 System packages"
 if command -v apt-get >/dev/null; then
-  sudo apt-get update -y && sudo apt-get install -y python3 python3-venv python3-pip
+  sudo apt-get update -y && sudo apt-get install -y python3 python3-venv python3-pip git
 elif command -v dnf >/dev/null; then
-  sudo dnf install -y python3 python3-pip
+  sudo dnf install -y python3 python3-pip git
 else
   echo "Unknown package manager; install python3 + venv manually"; exit 1
 fi
@@ -61,6 +63,7 @@ Type=oneshot
 User=$USER_NAME
 WorkingDirectory=$APP
 EnvironmentFile=$APP/.env
+ExecStartPre=-/bin/bash $APP/deploy/update.sh
 ExecStart=$APP/.venv/bin/python $APP/build_pdf.py
 StandardOutput=append:$APP/build.log
 StandardError=append:$APP/build.log

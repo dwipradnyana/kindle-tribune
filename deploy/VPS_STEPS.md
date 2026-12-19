@@ -2,18 +2,20 @@
 
 You run these yourself. Nothing here needs your password in a file.
 
-## 1. Upload the project (from Windows PowerShell)
+## 1. Log in and get the code
 Replace `ubuntu` with your VPS user name, `VPS_IP` with its IP, and the key path with your SSH key.
 ```
-scp -i C:\path\to\your-ssh-key -r C:\Users\ASUS\Documents\projects\kindle-tribune\tribune ubuntu@VPS_IP:~/
+ssh -i C:\path\to\your-ssh-key ubuntu@VPS_IP
+git clone https://github.com/<you>/kindle-tribune.git ~/tribune
 ```
 
-## 2. Log in and run the setup
+## 2. Run the setup
 ```
-ssh -i C:\path\to\your-ssh-key ubuntu@VPS_IP
 cd ~/tribune && bash deploy/vps_setup.sh
+nano config.yaml      # your name, location, timezone, feeds
 ```
-At the end it prints your secret download link.
+At the end it prints your secret download link. `config.yaml` is created from `config.example.yaml`
+and is never touched by updates.
 
 ## 3. Open the port in Oracle Cloud
 Console > Compute > Instances > your instance > Subnet > Security List > Add Ingress Rule:
@@ -30,4 +32,15 @@ On the VPS: `nano ~/tribune/.env`, put the key after `GEMINI_API_KEY=`, save, th
 - Build now: `sudo systemctl start tribune-build.service`
 - See log: `tail -n 30 ~/tribune/build.log`
 - Next scheduled build: `systemctl list-timers tribune-build.timer`
-- Update after changes: upload again with scp (step 1), then `sudo systemctl start tribune-build.service`
+- Update after changes: just `git push`. Every build first runs `deploy/update.sh`, which does `git pull --ff-only`
+  (lines starting `[update]` in the log). To deploy right away, run a build now.
+  If `deploy/vps_setup.sh` itself changed, re-run it once to apply the server changes.
+
+## Switching an scp-uploaded folder to git (one time)
+Your `config.yaml`, `.env`, `.token`, `out/`, `public/` and `.venv/` are git-ignored, so they stay as they are:
+```
+cd ~/tribune
+git init -q -b main && git remote add origin https://github.com/<you>/kindle-tribune.git
+git fetch -q origin && git reset --hard origin/main && git branch -u origin/main
+bash deploy/vps_setup.sh      # adds the pull-before-build step to the systemd unit
+```
