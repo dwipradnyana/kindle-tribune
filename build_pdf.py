@@ -481,7 +481,7 @@ def build_pages():
         lead = news[1]; ph = photo_uri(lead["img"], 600) if lead["img"] else None
         top = (f'<div class="grid g2"><div>{chip(lead["src"])}<h2>{link(lead["link"], esc(lead["title"]))}</h2><div class="dek">{esc(clip(lead["sum"], 230))}</div>'
                f'</div><div>{"<img class=photo src=" + chr(34) + ph + chr(34) + "/>" if ph else ""}</div></div>')
-        cells = "".join(f'<div style="break-inside:avoid;margin-bottom:4px;padding-bottom:3px;border-bottom:.5px solid #000"><div style="display:flex;gap:4px"><div style="flex:1">{chip(n["src"])}'
+        cells = "".join(f'<div class="fit" style="break-inside:avoid;margin-bottom:4px;padding-bottom:3px;border-bottom:.5px solid #000"><div style="display:flex;gap:4px"><div style="flex:1">{chip(n["src"])}'
                         f'<h4>{link(n["link"], esc(clip(n["title"], 85)))}</h4><div>{esc(clip(n["sum"], 85))}</div></div>{qr_img(n["link"])}</div></div>' for n in news[2:10])
         P.append(("The World", run_head() + title("The World", "What is happening today,<br/>scan a code for the full story.") + top + sec("More headlines", "Via BBC · NPR") + f'<div class="brief">{cells}</div>'))
     # ---- Nusantara (Indonesia + Bali)
@@ -497,8 +497,8 @@ def build_pages():
             b += (f'<div class="grid" style="grid-template-columns:{"1.4fr 1fr" if ph else "1fr"}"><div>{chip(lead["src"])}<h2>{link(lead["link"], esc(lead["title"]))}</h2>'
                   f'<div class="dek">{esc(clip(lead["sum"], 190))}</div></div>' + (f'<div><img class="photo" src="{ph}"/></div>' if ph else "") + "</div>")
         rest = [n for n in national if n is not lead][:4]
-        b += sec("Indonesia", "Nasional") + '<div class="brief">' + "".join(f'<div>{chip(n["src"])}<h4>{link(n["link"], esc(clip(n["title"], 85)))}</h4></div>' for n in rest) + "</div>"
-        b += sec("Bali", "Pulau Dewata") + "".join(f'<div class="it">{"<div style=flex:1>" + chip(n["src"]) + "<h4>" + link(n["link"], esc(clip(n["title"], 95))) + "</h4><div>" + esc(clip(n["sum"], 80)) + "</div></div>"}{qr_img(n["link"])}</div>' for n in bali[:4])
+        b += sec("Indonesia", "Nasional") + '<div class="brief">' + "".join(f'<div class="fit">{chip(n["src"])}<h4>{link(n["link"], esc(clip(n["title"], 85)))}</h4></div>' for n in rest) + "</div>"
+        b += sec("Bali", "Pulau Dewata") + "".join(f'<div class="it fit">{"<div style=flex:1>" + chip(n["src"]) + "<h4>" + link(n["link"], esc(clip(n["title"], 95))) + "</h4><div>" + esc(clip(n["sum"], 80)) + "</div></div>"}{qr_img(n["link"])}</div>' for n in bali[:4])
         P.append(("Nusantara", b))
     # ---- The Wire
     if tech or hnl:
@@ -567,7 +567,7 @@ def build_pages():
                     f'<div class="row"><span>{"<b>" if int(r["sa"]) > int(r["sb"]) else ""}{esc(r["a"])}{"</b>" if int(r["sa"]) > int(r["sb"]) else ""} <b>{r["sa"]}–{r["sb"]}</b> {"<b>" if int(r["sb"]) > int(r["sa"]) else ""}{esc(r["b"])}{"</b>" if int(r["sb"]) > int(r["sa"]) else ""}</span><span class="src">{esc(clip(r["tour"], 24))}</span></div>' for r in d["done"])
             if not d["up"] and not d["done"]: b += "<i>No matches listed right now.</i>"
         if es.get("_news"):
-            b += sec("Valorant news", "VLR.gg") + "".join(f'<div class="it"><div style="flex:1"><h4>{link(n["link"], esc(clip(n["title"], 95)))}</h4></div></div>' for n in es["_news"][:3])
+            b += sec("Valorant news", "VLR.gg") + "".join(f'<div class="it fit"><div style="flex:1"><h4>{link(n["link"], esc(clip(n["title"], 95)))}</h4></div></div>' for n in es["_news"][:3])
         b += f'<div class="cap" style="margin-top:3px">Match data: Liquipedia (CC BY-SA 3.0) · times in {esc(CFG["timezone"])}</div>'
         P.append(("The Arena", b))
     # ---- Bleachers
@@ -673,9 +673,21 @@ def main():
     hp = os.path.join(HERE, "paper.html"); open(hp, "w", encoding="utf-8").write(doc)
     from playwright.sync_api import sync_playwright
     pdf = os.path.join(outdir, f"tribune-{NOW:%Y-%m-%d}.pdf")
+    FIT_JS = """[...document.querySelectorAll('.pb')].map((pb, i) => {
+        let k = 0;
+        while (pb.scrollHeight - pb.clientHeight > 1) {
+            const items = pb.querySelectorAll('.fit');
+            if (!items.length) break;
+            items[items.length - 1].remove(); k++;
+        }
+        return [i + 1, k];
+    }).filter(x => x[1] > 0)"""
     with sync_playwright() as p:
         br = p.chromium.launch(); pg = br.new_page()
         pg.goto("file:///" + hp.replace("\\", "/")); pg.wait_for_timeout(800); pg.evaluate("document.fonts.ready")
+        # Auto-fit: on a page that is too tall, drop its bottom-most optional item (class "fit") until it fits.
+        cut = pg.evaluate(FIT_JS)
+        for i, k in cut: print(f"[fit] page {i}: dropped {k} item(s) to fit", file=sys.stderr)
         bad = pg.evaluate("[...document.querySelectorAll('.pb')].map((e,i)=>[i+1,e.scrollHeight-e.clientHeight]).filter(x=>x[1]>1)")
         for i, d in bad: print(f"[OVERFLOW] page {i}: content is {d}px too tall", file=sys.stderr)
         pg.pdf(path=pdf, width=f"{PAGE_W}in", height=f"{PAGE_H}in", print_background=True, prefer_css_page_size=True); br.close()
