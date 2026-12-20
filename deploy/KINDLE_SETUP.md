@@ -25,10 +25,13 @@ on the Kindle drive (create both by copying from `tribune/kindle/` in this proje
 ## Test the timed wake-up (do this after installing or updating the plugin)
 1. Connect to Wi-Fi once, then Daily Tribune > **Test the timed wake-up (3 min)**.
 2. Press the power button to put the Kindle to sleep. Don't touch it.
-3. About 3 minutes later it wakes by itself, downloads and sleeps again. Open `tribune/log.txt` over USB. A good run shows
-   `TEST: timed wake-up requested`, `woke from sleep ... holding the Kindle awake`, `TIMED WAKE-UP (test): job started`,
-   `ok: new edition saved` and `TIMED WAKE-UP: job finished`.
-4. If it stops after "woke from sleep", the Kindle went back to sleep too early: send the log.
+3. About 3 minutes later it wakes by itself (the screen comes on), downloads and sleeps again. Open `tribune/log.txt` over USB.
+   A good run shows, in order: `TEST: timed wake-up requested` · `woke from sleep ... power state screenSaver` ·
+   `TIMED WAKE-UP (test): job started` · `job: power state after waking the screen: active` · `fetching (test)` ·
+   `ok: new edition saved` · `TIMED WAKE-UP: job finished` · `putting the Kindle back to sleep`.
+4. The Kindle wakes from the alarm in its *sleep-screen* state, where Wi-Fi will not connect, so the plugin first wakes the screen (like a
+   short press on the power button). If the log says `Wi-Fi did not come up in time`, it books a retry 3 minutes later (up to 3 times) and
+   shows the Kindle's power and Wi-Fi state, which is what to send for a diagnosis.
 
 ## Backup: OPDS catalog
 Top menu > Search (🔍) > OPDS catalog > + (add) > URL: the "OPDS backup catalog" line from the VPS setup.

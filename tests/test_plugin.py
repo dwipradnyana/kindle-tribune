@@ -52,8 +52,18 @@ WAKEUP = { added = {} }
 function WAKEUP:addTask(secs, cb) self.added[#self.added + 1] = { secs = secs, cb = cb } end
 function WAKEUP:removeTasks(epoch, cb) for i = #self.added, 1, -1 do if self.added[i].cb == cb then table.remove(self.added, i) end end end
 
+POWER_STATE = "screenSaver"
 POWERD = { woke = 0 }
 function POWERD:wakeupFromSuspend(ts) self.woke = self.woke + 1 end
+function POWERD:toggleSuspend()          -- same as a short press on the power button
+    ev("toggleSuspend (" .. POWER_STATE .. ")")
+    if POWER_STATE == "active" then POWER_STATE = "suspended" else POWER_STATE = "active" end
+end
+io.popen = function(cmd)
+    local val = "?"
+    if cmd:find("powerd state") then val = POWER_STATE elseif cmd:find("cmState") then val = NET.wifi and "CONNECTED" or "NA" end
+    return { read = function() return val end, close = function() end }
+end
 DEVICE = { wakeup_mgr = WAKEUP, powerd = POWERD }
 function DEVICE:isKindle() return true end
 function DEVICE:getPowerDevice() return { getCapacity = function() return 77 end } end
@@ -61,7 +71,10 @@ function DEVICE:getPowerDevice() return { getCapacity = function() return 77 end
 NET = { online = false, wifi = false, fail_next = 0, downloads = {} }
 function NET:isWifiOn() return self.wifi end
 function NET:isOnline() return self.online end
-function NET:turnOnWifiAndWaitForConnection(cb) self.wifi = true; self.online = true; ev("wifi on"); cb(); return true end
+function NET:turnOnWifiAndWaitForConnection(cb)
+    if self.no_connect then ev("wifi on (never connects)"); return nil end     -- KOReader only logs after 45 s and never calls back
+    self.wifi = true; self.online = true; ev("wifi on"); cb(); return true
+end
 function NET:turnOffWifi() self.wifi = false; self.online = false; ev("wifi off") end
 function NET:runWhenOnline(cb) cb() end
 
@@ -140,16 +153,19 @@ def scenario_timed_job():
     check("wake hook installed", "plugin v2 started" in log_text(tmp))
     lua.execute("POWERD:wakeupFromSuspend(0)")                       # the Kindle wakes: KOReader's event, 15 s before it runs the job
     log = log_text(tmp)
-    check("holds the Kindle awake the moment it wakes", "woke from sleep" in log and "deferSuspend 60" in log, log[-300:])
+    check("logs the power state the moment it wakes", "woke from sleep" in log and "power state screenSaver" in log, log[-300:])
     lua.execute("S = package.loaded['tribune_shared_state']; S.wake_cb()")   # KOReader runs the job
-    lua.execute("RUN(10)")
+    lua.execute("RUN(14)")
     log = log_text(tmp)
     check("fetched, with battery and reason in the request", "latest.pdf?r=wake&bat=77" in urls(lua), urls(lua))
     check("paper and front page saved", os.path.exists(tmp + "/documents/Tribune.pdf") and os.path.exists(tmp + "/tribune/frontpage.png"))
     check("state records today's fetch", state(tmp).get("last_fetch") == __import__("datetime").date.today().isoformat(), str(state(tmp)))
     check("sleep screen set to the front page", lua.eval("SETTINGS.screensaver_document_cover") == "/mnt/us/tribune/frontpage.png")
     check("Wi-Fi turned off again", "wifi off" in events(lua), events(lua))
-    check("job finishes and releases the Kindle to sleep", "TIMED WAKE-UP: job finished" in log_text(tmp) and "deferSuspend 0" in log_text(tmp), log_text(tmp)[-400:])
+    ev_ = events(lua); lg = log_text(tmp)
+    check("wakes the screen fully BEFORE turning Wi-Fi on", "toggleSuspend (screenSaver)" in ev_ and ev_.index("toggleSuspend (screenSaver)") < ev_.index("wifi on"), ev_)
+    check("job finishes, releases the hold and puts the Kindle back to sleep", "TIMED WAKE-UP: job finished" in lg and "hold awake off" in lg and "toggleSuspend (active)" in ev_, lg[-500:] + ev_)
+    check("no fallback wake-up is left over after success", lua.eval("(function() for _, x in ipairs(WAKEUP.added) do if x.secs == 240 then return true end end return false end)()") is False)
     check("next daily wake-up scheduled again", lua.eval("#WAKEUP.added") >= 1)
 
 def scenario_retry():
@@ -207,8 +223,24 @@ def scenario_restart_and_test_menu():
     lua.execute("S = package.loaded['tribune_shared_state']; S.test_cb(); RUN(10)")
     check("test runs the real timed job and logs it", "TIMED WAKE-UP (test)" in log_text(tmp) and os.path.exists(tmp + "/documents/Tribune.pdf"), log_text(tmp)[-300:])
 
+def scenario_wifi_never_comes_up():
+    print("6. Wi-Fi does not come up after the alarm (what happened in the first real test)")
+    lua, t, tmp = fresh()
+    lua.execute("RUN(0)"); t.init(t)
+    lua.execute("POWER_STATE = 'screenSaver'; NET.no_connect = true; S = package.loaded['tribune_shared_state']; S.wake_cb()")
+    check("a fallback wake-up is booked as soon as the job starts", lua.eval("(function() for _, x in ipairs(WAKEUP.added) do if x.secs == 240 then return true end end return false end)()"))
+    lua.execute("RUN(2)")
+    check("the screen is woken before Wi-Fi is tried", "toggleSuspend (screenSaver)" in events(lua), events(lua))
+    lua.execute("RUN(60)")
+    lg = log_text(tmp)
+    check("it notices that Wi-Fi never came up (KOReader never calls back)", "Wi-Fi did not come up in time" in lg, lg[-500:])
+    check("it books a retry and puts the Kindle back to sleep", "retry 1/3" in lg and "putting the Kindle back to sleep" in lg, lg[-500:])
+    check("no download was attempted", urls(lua) == "")
+    lua.execute("NET.no_connect = false; RUN(200)")
+    check("the retry succeeds once Wi-Fi works", os.path.exists(tmp + "/documents/Tribune.pdf") and "TIMED WAKE-UP: job finished" in log_text(tmp), log_text(tmp)[-500:])
+
 if __name__ == "__main__":
-    for s in (scenario_timed_job, scenario_retry, scenario_sleep_and_wake, scenario_first_wake_of_day, scenario_restart_and_test_menu):
+    for s in (scenario_timed_job, scenario_retry, scenario_sleep_and_wake, scenario_first_wake_of_day, scenario_restart_and_test_menu, scenario_wifi_never_comes_up):
         s()
     print(f"\n{sum(CHECKS)}/{len(CHECKS)} checks passed")
     sys.exit(0 if all(CHECKS) else 1)

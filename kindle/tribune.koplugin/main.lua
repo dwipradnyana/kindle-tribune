@@ -127,11 +127,23 @@ local function trimMemory(why)
     log("memory trim (" .. why .. "): free " .. before .. " -> " .. memFreeMiB() .. " MiB")
 end
 
--- Ask the Kindle's power daemon not to go back to sleep for a while. Logged, so the log shows whether it was accepted.
-local function deferSuspend(secs, why)
+local function lipcGet(service, prop)
+    if not Device:isKindle() then return "?" end
+    local ok, out = pcall(function()
+        local p = io.popen("lipc-get-prop " .. service .. " " .. prop .. " 2>/dev/null")
+        if not p then return "?" end
+        local line = p:read("*l"); p:close(); return line or "?"
+    end)
+    return ok and out or "?"
+end
+local function powerState() return lipcGet("com.lab126.powerd", "state") end     -- active | screenSaver | suspended | readyToSuspend
+local function wifiState() return lipcGet("com.lab126.wifid", "cmState") end
+
+-- Keep the Kindle from going back to the sleep screen while a job runs (the same property KOReader's keepalive plugin uses).
+local function holdAwake(on, why)
     if not Device:isKindle() then return end
-    local rc = os.execute("lipc-set-prop -i com.lab126.powerd deferSuspend " .. tostring(secs) .. " >/dev/null 2>&1")
-    log("deferSuspend " .. secs .. " s (" .. why .. ") ->", tostring(rc))
+    local rc = os.execute("lipc-set-prop com.lab126.powerd preventScreenSaver " .. (on and "1" or "0") .. " >/dev/null 2>&1")
+    log("hold awake " .. (on and "on" or "off") .. " (" .. why .. ") ->", tostring(rc))
 end
 
 -- The reader showing today's paper, if it is open right now.
@@ -210,8 +222,7 @@ function Tribune:hookWakeup()
     S.wake_hooked = true
     local original = powerd.wakeupFromSuspend
     powerd.wakeupFromSuspend = function(pd, ...)
-        log("woke from sleep (free " .. memFreeMiB() .. " MiB); holding the Kindle awake while KOReader checks the alarm")
-        deferSuspend(60, "wake")
+        log("woke from sleep (free " .. memFreeMiB() .. " MiB; power state " .. powerState() .. ")")
         return original(pd, ...)
     end
 end
@@ -221,7 +232,7 @@ S.wake_cb = S.wake_cb or function()
     if S.instance then S.instance:onScheduledWake("wake") end
 end
 S.retry_cb = S.retry_cb or function()
-    if S.instance and readState().last_fetch ~= today() then S.instance:onScheduledWake("retry") end
+    if S.instance and (S.job_pending or readState().last_fetch ~= today()) then S.instance:onScheduledWake("retry") end
 end
 S.test_cb = S.test_cb or function()
     if S.instance then S.instance:onScheduledWake("test") end
@@ -246,30 +257,75 @@ function Tribune:scheduleNext()
     S.next_run = os.time() + secs
 end
 
+-- Put the Kindle back to sleep after a timed job, if the job is what woke its screen.
+function Tribune:sleepAgain(why)
+    holdAwake(false, why)
+    if S.we_woke_it and Device.powerd and Device.powerd.toggleSuspend then
+        S.we_woke_it = false
+        UIManager:scheduleIn(3, function()
+            local st = powerState()
+            log("putting the Kindle back to sleep (" .. why .. "); power state " .. st)
+            if st == "active" then Device.powerd:toggleSuspend() end
+        end)
+    end
+end
+
+-- The Kindle wakes from the alarm in its sleep-screen state, where Wi-Fi will not connect. Bring it fully awake first
+-- (the same as a short press on the power button), then run cb.
+function Tribune:wakeScreen(cb)
+    local st = powerState()
+    log("job: power state " .. st .. "; Wi-Fi " .. wifiState())
+    if st == "active" or st == "?" or not (Device.powerd and Device.powerd.toggleSuspend) then return cb() end
+    S.we_woke_it = true
+    Device.powerd:toggleSuspend()
+    local tries = 0
+    local function poll()
+        tries = tries + 1
+        local now = powerState()
+        if now == "active" or tries >= 20 then
+            log("job: power state after waking the screen: " .. now .. " (" .. tries .. " checks)")
+            return cb()
+        end
+        UIManager:scheduleIn(0.5, poll)
+    end
+    UIManager:scheduleIn(0.5, poll)
+end
+
 -- The timed job: wake, fetch, tidy up, sleep. Same path for the daily alarm, retries and the test.
 function Tribune:onScheduledWake(reason)
     S.in_wake = true
-    UIManager:scheduleIn(300, function() S.in_wake = false end)     -- never stay in "timed job" mode
+    S.job_pending = true
+    UIManager:scheduleIn(420, function() S.in_wake = false end)     -- never stay in "timed job" mode
     setState("last_wake", os.date("%Y-%m-%d %H:%M:%S") .. " (" .. tostring(reason) .. ")")
     log("TIMED WAKE-UP (" .. tostring(reason) .. "): job started; free " .. memFreeMiB() .. " MiB; battery " .. batteryPercent() .. "%")
-    deferSuspend(120, "timed job")
-    self:fetch{ silent = true, reason = reason == "test" and "test" or "wake", from_wake = true }
+    holdAwake(true, "timed job")
+    -- Safety net first: if anything below stalls (Wi-Fi, a crash, the Kindle dozing off), wake again in 4 minutes and retry.
+    if Device.wakeup_mgr then
+        Device.wakeup_mgr:removeTasks(nil, S.retry_cb)
+        Device.wakeup_mgr:addTask(240, S.retry_cb)
+    end
     self:scheduleNext()
+    self:wakeScreen(function()
+        if S.instance then S.instance:fetch{ silent = true, reason = reason == "test" and "test" or "wake", from_wake = true } end
+    end)
 end
 
--- If the timed job fails (Wi-Fi not up yet, server busy), try again in 3 minutes, up to 3 times.
+-- If the timed job fails (Wi-Fi not up, server busy), try again in 3 minutes, up to 3 times.
 function Tribune:retryLater(why)
     if S.retry_day ~= today() then S.retry_day = today(); S.retries = 0 end
     S.retries = (S.retries or 0) + 1
     S.in_wake = false
     if S.retries > 3 or not Device.wakeup_mgr then
+        S.job_pending = false
         log("giving up for now (" .. tostring(why) .. "); it will try again when you wake the Kindle")
+        self:sleepAgain("gave up")
         return
     end
     log("retry " .. S.retries .. "/3 in 3 minutes (" .. tostring(why) .. ")")
     Device.wakeup_mgr:removeTasks(nil, S.retry_cb)
     Device.wakeup_mgr:addTask(180, S.retry_cb)
     UIManager:scheduleIn(180, S.retry_cb)
+    self:sleepAgain("waiting for the retry")
 end
 
 function Tribune:onSuspend()
@@ -376,11 +432,20 @@ function Tribune:fetch(opts)
         run()
     elseif opts.silent then
         -- No prompts for automatic fetches.
-        local status = NetworkMgr:turnOnWifiAndWaitForConnection(run)
+        S.waiting_wifi = true
+        local status = NetworkMgr:turnOnWifiAndWaitForConnection(function() S.waiting_wifi = false; run() end)
         if status == false then
             log("Wi-Fi connection failed (" .. tostring(opts.reason) .. ")")
-            S.busy = false
+            S.waiting_wifi = false; S.busy = false
             if opts.from_wake then self:retryLater("no Wi-Fi") end
+        else
+            -- KOReader gives up silently after 45 s; do not wait for a callback that will never come.
+            UIManager:scheduleIn(55, function()
+                if not S.waiting_wifi then return end
+                S.waiting_wifi = false; S.busy = false
+                log("Wi-Fi did not come up in time (Wi-Fi " .. wifiState() .. "; power state " .. powerState() .. ")")
+                if opts.from_wake and S.instance then S.instance:retryLater("Wi-Fi did not come up") end
+            end)
         end
         -- safety: never stay busy forever
         UIManager:scheduleIn(180, function() S.busy = false end)
@@ -444,10 +509,12 @@ function Tribune:doFetch(cfg, opts, wifi_was_on)
     if opts.from_wake then
         -- Done. Leave the Kindle light and let it sleep again.
         trimMemory("timed job done")
+        S.job_pending = false
+        if Device.wakeup_mgr then Device.wakeup_mgr:removeTasks(nil, S.retry_cb) end      -- no retry needed
         UIManager:scheduleIn(4, function()
             log("TIMED WAKE-UP: job finished; free " .. memFreeMiB() .. " MiB; letting the Kindle sleep")
-            deferSuspend(0, "job finished")
             S.in_wake = false
+            if S.instance then S.instance:sleepAgain("job finished") else holdAwake(false, "job finished") end
         end)
     elseif opts.reason == "resume" or opts.reason == "start" then
         S.reopen = false
