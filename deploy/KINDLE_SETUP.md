@@ -13,15 +13,32 @@ on the Kindle drive (create both by copying from `tribune/kindle/` in this proje
 ## How the daily delivery works
 - At `fetch_time` (default 08:00) KOReader's wake timer wakes the Kindle, Wi-Fi connects, the plugin downloads
   `latest.pdf` → `documents/Tribune.pdf` and `frontpage.png` → sleep screen, turns Wi-Fi off, and the Kindle sleeps.
-- If the Kindle didn't wake (or Wi-Fi failed) and you wake it yourself after 08:00, it fetches right then.
+  A failed download is retried after 3 minutes, up to 3 times.
+- **The paper opens when you wake the Kindle** (first wake of the day, and again after any sleep while you were reading it).
+  While the Kindle sleeps the paper is *closed*, so a big PDF is not held in RAM all night (`open_on_wake`, `close_before_sleep`).
+- If the Kindle didn't wake and you wake it yourself after 08:00, it fetches right then and opens the paper.
+  The same happens when you start KOReader again after it was closed.
 - Each new edition opens on the front page (old reading position is reset).
-- The Kindle must be asleep (not powered off) for the timed wake-up.
+- The Kindle must be asleep (not powered off) and KOReader must be running for the timed wake-up.
+- The server notices when the Kindle did not download by 08:30 and can message your phone (`NTFY_TOPIC` in the server's `.env`).
+
+## Test the timed wake-up (do this after installing or updating the plugin)
+1. Connect to Wi-Fi once, then Daily Tribune > **Test the timed wake-up (3 min)**.
+2. Press the power button to put the Kindle to sleep. Don't touch it.
+3. About 3 minutes later it wakes by itself, downloads and sleeps again. Open `tribune/log.txt` over USB. A good run shows
+   `TEST: timed wake-up requested`, `woke from sleep ... holding the Kindle awake`, `TIMED WAKE-UP (test): job started`,
+   `ok: new edition saved` and `TIMED WAKE-UP: job finished`.
+4. If it stops after "woke from sleep", the Kindle went back to sleep too early: send the log.
 
 ## Backup: OPDS catalog
 Top menu > Search (🔍) > OPDS catalog > + (add) > URL: the "OPDS backup catalog" line from the VPS setup.
 Tap the catalog, tap today's edition, download.
 
 ## Troubleshooting
-- Log: `tribune/log.txt` on the Kindle drive (shows every wake-up and download).
+- **The Kindle shows a book cover and KOReader is gone:** KOReader was closed or killed by the system, so the Kindle's own screen
+  took over. Nothing can run the 08:00 job until KOReader is started again (open the `KOReader` launcher). The plugin then fetches
+  and opens today's paper by itself, and the server's 08:30 check tells you if this happened. See `KOReader log` below.
+- Log: `tribune/log.txt` on the Kindle drive (shows every wake-up and download, with free memory and battery).
+- KOReader's own log: `koreader/crash.log` (look for `Killed` right after `Kindle unscheduled wakeup`).
 - Turn the sleep screen back to your old one: Daily Tribune > uncheck "Use front page as sleep screen".
 - Remove completely: delete `koreader/plugins/tribune.koplugin` and the `tribune` folder.

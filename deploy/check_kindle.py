@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Morning check, run by tribune-watch.timer at 08:30 (paper timezone).
+
+Was today's paper built, and did the Kindle download it? The Kindle's download is the check-in: the file server logs it, with the
+reason and battery level the plugin adds to the request (latest.pdf?r=wake&bat=77). If something is missing it sends a push
+message through ntfy.sh to the topic in .env (NTFY_TOPIC=...). Without a topic it only prints, and still exits 1 so
+`systemctl status tribune-watch` shows the failure. Silence means everything is fine.
+"""
+import datetime as dt, os, re, subprocess, sys
+from zoneinfo import ZoneInfo
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GET = re.compile(r'^(?P<ts>\d+(?:\.\d+)?) .*"GET /[^/ ]+/latest\.pdf(?:\?(?P<q>[^ ]*))? HTTP/[\d.]+" (?P<code>\d+)')
+
+def parse_downloads(journal_text, since_ts):
+    """Successful latest.pdf downloads at or after since_ts, from `journalctl -o short-unix` lines of the file server."""
+    out = []
+    for line in journal_text.splitlines():
+        m = GET.match(line)
+        if not m or m["code"] != "200" or float(m["ts"]) < since_ts: continue
+        q = dict(p.split("=", 1) for p in (m["q"] or "").split("&") if "=" in p)
+        out.append({"ts": float(m["ts"]), "reason": q.get("r", "?"), "battery": q.get("bat", "?")})
+    return out
+
+def decide(now, built_ts, downloads, tz):
+    """(ok, message). now is timezone-aware; built_ts is when today's PDF was written, or None."""
+    if built_ts is None:
+        return False, f"Today's Tribune was NOT built (no edition dated {now:%Y-%m-%d}). Check build.log on the server."
+    built = dt.datetime.fromtimestamp(built_ts, tz)
+    if not downloads:
+        return False, (f"The Kindle has not downloaded today's paper (built {built:%H:%M}, now {now:%H:%M}). "
+                       "KOReader may have been closed or killed: wake the Kindle and open KOReader.")
+    d = downloads[0]
+    when = dt.datetime.fromtimestamp(d["ts"], tz)
+    return True, f"OK: the Kindle downloaded the paper at {when:%H:%M} (reason {d['reason']}, battery {d['battery']}%)."
+
+def read_env(name):
+    if os.environ.get(name): return os.environ[name]
+    try:
+        for line in open(os.path.join(HERE, ".env"), encoding="utf-8"):
+            if line.startswith(name + "="): return line.split("=", 1)[1].strip()
+    except OSError: pass
+    return ""
+
+def notify(title, message):
+    topic = read_env("NTFY_TOPIC")
+    if not topic: print("(no NTFY_TOPIC in .env: not sending a push message)"); return
+    import requests
+    r = requests.post(f"https://ntfy.sh/{topic}", data=message.encode("utf-8"),
+                      headers={"Title": title, "Priority": "high", "Tags": "newspaper,warning"}, timeout=20)
+    print("push message sent" if r.ok else f"push message failed: HTTP {r.status_code}")
+
+def main():
+    import yaml
+    cfg_path = os.path.join(HERE, "config.yaml")
+    if not os.path.exists(cfg_path): cfg_path = os.path.join(HERE, "config.example.yaml")
+    tz = ZoneInfo(yaml.safe_load(open(cfg_path, encoding="utf-8"))["timezone"])
+    now = dt.datetime.now(tz)
+    pdf = os.path.join(HERE, "out", f"tribune-{now:%Y-%m-%d}.pdf")
+    built_ts = os.path.getmtime(pdf) if os.path.exists(pdf) and dt.datetime.fromtimestamp(os.path.getmtime(pdf), tz).date() == now.date() else None
+    journal = subprocess.run(["journalctl", "-u", "tribune-web", "--since", "yesterday", "--no-pager", "-o", "short-unix"],
+                             capture_output=True, text=True).stdout
+    downloads = parse_downloads(journal, built_ts or 0) if built_ts else []
+    ok, message = decide(now, built_ts, downloads, tz)
+    print(message)
+    if not ok: notify("dp's Daily Tribune", message)
+    sys.exit(0 if ok else 1)
+
+if __name__ == "__main__": main()

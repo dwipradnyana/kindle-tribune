@@ -20,3 +20,5 @@ fonts/*.ttf
 __pycache__/
 *.pyc
 cache/
+tests/out/
+_qa_*.html

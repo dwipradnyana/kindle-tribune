@@ -8,3 +8,7 @@ fetch_time=08:00
 sleep_screen=yes
 # wifi_off_after: yes = turn Wi-Fi off again after a scheduled download (saves battery)
 wifi_off_after=yes
+# open_on_wake: yes = open today's paper when you wake the Kindle (first wake of the day, and again after sleep)
+open_on_wake=yes
+# close_before_sleep: yes = close the paper before the Kindle sleeps (keeps memory free; it re-opens when you wake it)
+close_before_sleep=yes

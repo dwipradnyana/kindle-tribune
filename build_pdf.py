@@ -292,7 +292,7 @@ def almanac():
     if w: a["word"] = w
     def otd():
         ev = get(f"https://api.wikimedia.org/feed/v1/wikipedia/en/onthisday/events/{NOW:%m}/{NOW:%d}").json()["events"]
-        ev = sorted(ev, key=lambda e: (len(e["text"]) > 120, -len(e.get("pages", []))))[:6]   # well-known events, short ones first
+        ev = sorted(ev, key=lambda e: (len(e["text"]) > 120, -len(e.get("pages", []))))[:8]   # well-known events, short ones first
         return sorted([(e["year"], clip(e["text"], 120)) for e in ev])
     o = remember("On this day", otd)
     if o: a["otd"] = o
@@ -332,29 +332,35 @@ def subtitle(raw):
     return "" if len(re.sub(r"\W", "", t)) < 8 or re.match(r"(?i)(watch|listen|read) (on|now|and)", t) else t    # some feeds only have "..." or a "watch on YouTube" line
 
 def substack():
-    """Newest post of each configured Substack publication, from its public RSS feed.
+    """The newest post of each configured Substack publication, from its public RSS feed; if there are fewer than three
+    publications, their next-newest posts top the page up to three cards.
     Free posts carry their full text; paid posts only a preview (the feed ends with a 'Read more' link)."""
-    out = []
+    per_pub = []
     for p in CFG.get("substack") or []:
         url = p["url"].rstrip("/")
         if not url.endswith("/feed"): url += "/feed"
         def one(p=p, url=url):
             d = feedparser.parse(get(url).content)
             if not d.entries: raise ValueError("no posts in feed")
-            e = d.entries[0]
-            body = e.content[0].value if e.get("content") else e.get("summary", "")
-            paid = bool(re.search(r"Read more\s*</a>\s*</p>\s*$", body.strip()))
-            paras = html_paras(body)
-            norm = lambda t: re.sub(r"\W+", " ", t).strip().lower()
-            tn = norm(strip_tags(e.title))
-            paras = [x for x in paras if not (len(norm(x)) < len(tn) + 60 and norm(x).startswith(tn))]
-            when = dt.datetime(*e.published_parsed[:6]) if e.get("published_parsed") else NOW
-            return {"name": p.get("name") or strip_tags(d.feed.get("title", "Substack")), "title": strip_tags(e.title),
-                    "sub": subtitle(e.get("summary", "")), "link": e.link,
-                    "date": f"{when:%b} {when.day}", "paid": paid, "paras": paras, "words": sum(len(x.split()) for x in paras)}
+            posts = []
+            for e in d.entries[:3]:
+                body = e.content[0].value if e.get("content") else e.get("summary", "")
+                paid = bool(re.search(r"Read more\s*</a>\s*</p>\s*$", body.strip()))
+                paras = html_paras(body)
+                norm = lambda t: re.sub(r"\W+", " ", t).strip().lower()
+                tn = norm(strip_tags(e.title))
+                paras = [x for x in paras if not (len(norm(x)) < len(tn) + 60 and norm(x).startswith(tn))]
+                when = dt.datetime(*e.published_parsed[:6]) if e.get("published_parsed") else NOW
+                posts.append({"name": p.get("name") or strip_tags(d.feed.get("title", "Substack")), "title": strip_tags(e.title),
+                              "sub": subtitle(e.get("summary", "")), "link": e.link, "date": f"{when:%b} {when.day}", "paid": paid,
+                              "paras": paras, "words": sum(len(x.split()) for x in paras)})
+            return posts
         v = remember(f"Substack {p.get('name') or url}", one)
-        if v: out.append(v)
-    return out
+        if isinstance(v, dict): v = [v]          # cache written by an older version
+        if v: per_pub.append(v)
+    out = [x[0] for x in per_pub]
+    for i in (1, 2): out += [x[i] for x in per_pub if len(x) > i]
+    return out[:3]
 
 # ---------------- layout ----------------
 # The PDF page is 1236 x 1648 CSS px, the Paperwhite's real screen size, so every number below is a screen pixel.
@@ -408,6 +414,7 @@ a{color:inherit;text-decoration:none}
 .wx .tp{font:900 68px/1 Playfair} .wx .cd{font:600 30px/1.2 Serif} .wx .aq{font:28px/1.2 Serif;text-align:right}
 .lead{flex:1 1 0;min-height:0;display:flex;flex-direction:column;gap:12px}
 .lead>*{flex:none} .lead>.ph{flex:1 1 0;min-height:0;height:0}
+.lead>.cvbig{flex:1 1 0;min-height:0;overflow:hidden;display:flex;align-items:center;border-left:0;border-top:4px solid #000;border-bottom:4px solid #000;padding:12px 0;margin:6px 0}
 .lead .h84{font:900 84px/1.04 Playfair} .lead .dek36{font:36px/1.28 Serif;color:#111}
 /* page 2 */
 .b60{border:4px solid #000;padding:16px 22px 20px;margin:20px 0 6px}
@@ -420,6 +427,7 @@ a{color:inherit;text-decoration:none}
 /* world */
 .card{display:flex;flex-direction:column;gap:10px;margin-bottom:24px} .card .row{display:flex;justify-content:space-between;align-items:center}
 .cards{padding-top:16px}
+.dekbig{font:italic 400 44px/1.22 Playfair;border-left:6px solid #000;padding:6px 0 6px 24px;margin:8px 0;color:#111}
 /* nusantara */
 .colh{display:flex;justify-content:space-between;align-items:flex-end;padding-bottom:6px;border-bottom:4px solid #000}
 .colh b{font:700 44px/1 Playfair} .colh i{font:italic 28px/1.2 Serif;color:#333}
@@ -491,11 +499,12 @@ def chip(t): return f'<span class="chip">{esc(t)}</span>'
 def lab(t): return f'<span class="lab">{esc(t)}</span>'
 def qr_img(url, px=84): return f'<img class="qr" style="width:{px}px;height:{px}px" src="{qr_uri(url)}"/>' if url else ""
 def link(url, inner): return f'<a href="{esc(url)}">{inner}</a>' if url else inner
-def photo(url, h, w=1200, width=None):
+def photo(url, h, w=1200, width=None, grow=0):
+    """h = height in px (0 = let CSS decide); grow = how many px more layout.js may add when the page has spare room."""
     uri = photo_uri(url, w) if url else None
     if not uri: return ""
     st = (f"height:{h}px" if h else "") + (f";width:{width}px;flex:none" if width else "")
-    return f'<img class="ph" style="{st}" src="{uri}"/>'
+    return f'<img class="ph" style="{st}"' + (f' data-max="{h + grow}"' if grow else "") + f' src="{uri}"/>'
 
 # ---------------- full stories ----------------
 STORIES = []   # (item, paragraphs), in the order they were linked; each gets a page after the sections
@@ -537,10 +546,16 @@ def story_pages():
         b = (f'<div class="rh"><span class="n">{esc(CFG["paper_name"])}</span><span class="d">Full story · {NOW:%a}, {NOW:%b} {NOW.day}</span></div><div class="r5"></div>'
              f'<div class="sthead" id="s{k}">{chip(it["src"])}<div class="hl">{esc(it["title"])}</div>'
              + (f'<div class="dek">{esc(clip(it["sum"], 160))}</div>' if it.get("sum") else "") + '</div>'
-             '<div class="art">' + "".join(f'<p{"" if i == 0 else " class=fit"}>{esc(p)}</p>' for i, p in enumerate(paras)) + '</div>'
+             '<div class="art">' + "".join(f"<p>{esc(p)}</p>" for p in paras) + '</div>'
              f'<div class="cont">{qr_img(it["link"], 110)}<div class="cap">Read it online or see more: scan the code. Text from {esc(it["src"])}, for personal reading.</div></div>')
         out.append((f"Story: {it['src']}", b, "FULL STORIES" if k == 0 else "NEXT STORY", "PREV STORY"))
     return out
+
+def lead_visual(it, photo_h, grow, big=300):
+    """The picture when the story has one (plus its summary); otherwise the summary set large, so the page keeps its weight."""
+    ph = photo(it["img"], photo_h, grow=grow)
+    if ph: return ph + f'<div class="dek">{esc(clip(it["sum"], 150))}</div>'
+    return f'<div class="dekbig">{esc(clip(it["sum"], big))}</div>'
 
 # ---------------- number formatting for the markets page ----------------
 def fmt_price(label, price, cur):
@@ -551,14 +566,13 @@ arrow = lambda c: ("▲ " if c >= 0 else "▼ ") + f"{abs(c):.2f}%"
 
 # ---------------- page sections ----------------
 def sec_world(news):
-    if len(news) < 5: return None
+    if len(news) < 3: return None
     lead = next((n for n in news[:5] if n["img"]), news[0]); href, more = story(lead)
     news = [n for n in news if n is not lead]
     card = lambda n: (f'<div class="card fit"><div class="r3"></div><div class="row">{lab(n["src"])}{qr_img(n["link"])}</div>'
                       f'<div class="hi">{link(n["link"], esc(clip(n["title"], 82)))}</div></div>')
-    return (f'<div class="first col">{chip(lead["src"])}<div class="hl">{link(href, esc(lead["title"]))}</div>{photo(lead["img"], 290)}'
-            f'<div class="dek">{esc(clip(lead["sum"], 150))}</div>{more}</div>'
-            f'<div class="sec">{sh("More headlines", "Scan a code to read online")}<div class="g2 cards">{"".join(card(n) for n in news[:4])}</div></div>')
+    return (f'<div class="first col">{chip(lead["src"])}<div class="hl">{link(href, esc(lead["title"]))}</div>{lead_visual(lead, 290, 240, 320)}{more}</div>'
+            f'<div class="sec">{sh("More headlines", "Scan a code to read online")}<div class="g2 cards">{"".join(card(n) for n in news[:8])}</div></div>')
 
 def sec_nusantara(ind):
     if not ind: return None
@@ -569,26 +583,25 @@ def sec_nusantara(ind):
     b = ""
     if lead:
         href, more = story(lead)
-        b += (f'<div class="first col">{chip(lead["src"])}<div class="hl">{link(href, esc(lead["title"]))}</div>{photo(lead["img"], 210)}'
-              f'<div class="dek">{esc(clip(lead["sum"], 150))}</div>{more}</div>')
+        b += (f'<div class="first col">{chip(lead["src"])}<div class="hl">{link(href, esc(lead["title"]))}</div>{lead_visual(lead, 210, 210, 260)}{more}</div>')
     item = lambda n: f'<div class="it fit">{lab(n["src"])}<div class="hi">{link(n["link"], esc(clip(n["title"], 90)))}</div></div>'
-    rest = [n for n in national if n is not lead][:3]
+    rest = [n for n in national if n is not lead][:5]
     colh = lambda t, s: f'<div class="colh"><b>{t}</b><i>{s}</i></div>'
     b += (f'<div class="g2 sec"><div>{colh("Indonesia", "Nasional")}{"".join(item(n) for n in rest)}</div>'
-          f'<div>{colh("Bali", "Pulau Dewata")}{"".join(item(n) for n in bali[:3])}</div></div>')
+          f'<div>{colh("Bali", "Pulau Dewata")}{"".join(item(n) for n in bali[:5])}</div></div>')
     return b
 
 def sec_wire(tech, hnl):
     if not tech and not hnl: return None
     b = ""
     if hnl:
-        rows = "".join(f'<div class="hn fit"><span class="rk">{i + 1}</span><span class="tl">{link(h["link"], esc(clip(h["title"], 70)))}</span><span class="pt">{h["score"]:,} pts</span></div>' for i, h in enumerate(hnl[:4]))
+        rows = "".join(f'<div class="hn fit"><span class="rk">{i + 1}</span><span class="tl">{link(h["link"], esc(clip(h["title"], 70)))}</span><span class="pt">{h["score"]:,} pts</span></div>' for i, h in enumerate(hnl[:8]))
         b += f'<div class="first">{sh("Trending on Hacker News", "Points")}{rows}</div>'
     if tech:
         f0 = next((t for t in tech[:5] if t["img"]), tech[0]); href, more = story(f0); tech = [t for t in tech if t is not f0]
-        b += (f'<div class="sec">{sh("Your Beat", "Tech and creators")}<div class="feat">{photo(f0["img"], 340, 500, 420)}'
+        b += (f'<div class="sec">{sh("Your Beat", "Tech and creators")}<div class="feat">{photo(f0["img"], 340, 500, 420, grow=120)}'
               f'<div class="col">{chip(f0["src"])}<div class="hf">{link(href, esc(clip(f0["title"], 90)))}</div><div class="dek">{esc(clip(f0["sum"], 110))}</div>{more}</div></div></div>')
-        items = "".join(f'<div class="it fit">{lab(n["src"])}<div class="hi">{link(n["link"], esc(clip(n["title"], 70)))}</div></div>' for n in tech[:4])
+        items = "".join(f'<div class="it fit">{lab(n["src"])}<div class="hi">{link(n["link"], esc(clip(n["title"], 70)))}</div></div>' for n in tech[:7])
         b += f'<div class="sec">{sh("In brief")}<div class="g2">{items}</div></div>'
     return b
 
@@ -618,21 +631,23 @@ def sec_markets(mk):
 def sec_substack(posts):
     if not posts: return None
     b = ""
+    n_show = min(3, len(posts)); excerpt = {1: 460, 2: 340}.get(n_show, 260)      # layout.js shortens them if the page is too tall
     for p in posts[:3]:
         free = not p["paid"] and p["words"] >= 20     # a poem is short but it is the whole post
         it = {"src": p["name"], "title": p["title"], "sum": p["sub"], "link": p["link"]}
         if free: href, more = story(it, p["paras"])
         else: href, more = p["link"], '<div class="more">Preview only · scan to read</div>'
         meta = f'{p["date"]}' + (f' · {max(1, round(p["words"] / 220))} min' if free else "") + (" · Free" if free else " · Paid")
-        ex = p["sub"] or (p["paras"][0] if p["paras"] else "")
+        ex = p["sub"]
+        if len(ex) < excerpt * 0.6 and p["paras"]: ex = (ex + " " if ex else "") + p["paras"][0].replace("\n", " ")    # short subtitle: add the opening
         b += (f'<div class="post fit"><div class="tx"><div class="meta">{chip(p["name"])}<span>{esc(meta)}</span></div>'
-              f'<div class="hl" style="font-size:56px">{link(href, esc(clip(p["title"], 95)))}</div><div class="dek">{esc(clip(ex, 150))}</div>{more}</div>{qr_img(p["link"], 110)}</div>')
+              f'<div class="hl" style="font-size:56px">{link(href, esc(clip(p["title"], 95)))}</div><div class="dek trim">{esc(clip(ex, excerpt))}</div>{more}</div>{qr_img(p["link"], 110)}</div>')
     return b + '<div class="cap" style="padding-top:14px">Free posts continue on their own page. Paid posts show a preview.</div>'
 
 def sec_comics(comics):
     if not comics: return None
     return "".join(f'<div class="strip fit"><div class="sh2"><b class="hs">{esc(c["title"])}</b><i>xkcd</i></div>'
-                   f'<div class="comic"><img src="{c["img"]}"/></div><div class="cap" style="font-size:30px">{esc(clip(c["alt"], 130))}</div></div>' for c in comics[:2])
+                   f'<div class="comic"><img data-max="520" src="{c["img"]}"/></div><div class="cap" style="font-size:30px">{esc(clip(c["alt"], 130))}</div></div>' for c in comics[:3])
 
 def sec_almanac(alm):
     if not alm: return None
@@ -666,7 +681,7 @@ def build_pages():
     wx, aq = got["wx"], got.get("air")
     news = interleave(rss(CFG["news_feeds"], 12), 14)
     tech = interleave(rss(CFG.get("niche_feeds", []), 10), 10)
-    hnl = (remember("Hacker News", hn, 6) or []) if CFG.get("hacker_news") else []
+    hnl = (remember("Hacker News", hn, 8) or []) if CFG.get("hacker_news") else []
     ind = rss(CFG.get("indonesia_feeds", []), 8)
     lead = next((n for n in news[:3] if n["img"]), news[0] if news else None)
     pool = [n for n in news if n is not lead]
@@ -695,8 +710,8 @@ def build_pages():
         cover += f'<div class="wx"><span class="tp">{wx["now"]}°</span><span class="cd">{esc(wx["desc"])} · Rain {wx["rain"]}%<br/>Hi {wx["hi"]}° · Lo {wx["lo"]}°</span>{air_html}</div>'
     if lead:
         href, more = story(lead)
-        cover += (f'<div class="lead">{chip("Top story · " + lead["src"])}<div class="h84">{link(href, esc(lead["title"]))}</div>{photo(lead["img"], 0, 1200)}'
-                  f'<div class="dek36">{esc(clip(lead["sum"], 200))}</div>{more}</div>')
+        cover += (f'<div class="lead">{chip("Top story · " + lead["src"])}<div class="h84">{link(href, esc(lead["title"]))}</div>{photo(lead["img"], 0, 1200) or '<div class="dekbig cvbig">' + esc(clip(lead["sum"], 380)) + '</div>'}'
+                  + (f'<div class="dek36">{esc(clip(lead["sum"], 200))}</div>' if lead["img"] else "") + f'{more}</div>')
 
     # page 2: Today in 60 seconds + Inside
     try: brief = briefing([n["title"] for n in news[:10]] + [n["title"] for n in ind[:6]] + [n["title"] for n in tech[:4]])
@@ -709,7 +724,7 @@ def build_pages():
     # (name, html, label when it is the next page, label when it is the previous page)
     pages = [("Front", f'<div class="pb cv">{cover}</div>', "FRONT", "FRONT"), ("Inside", f'<div class="pb">{inside}</div>', "TODAY & INSIDE", "INSIDE")]
     for name, title_, sub, desc, label, html_ in S:
-        pages.append((name, f'<div class="pb">{head(title_, sub)}{html_}</div>', label, label))
+        pages.append((name, f'<div class="pb{" loose" if name == "The Day Ahead" else ""}">{head(title_, sub)}{html_}</div>', label, label))
     pages += [(n, f'<div class="pb">{h}</div>', nl, pl) for n, h, nl, pl in SP]
 
     total = len(pages)
@@ -746,35 +761,36 @@ def write_opds(outdir):
            + "".join(entries) + "</feed>")
     open(os.path.join(outdir, "opds.xml"), "w", encoding="utf-8").write(xml)
 
+def render_pdf(html_path, pdf_path, measure=False):
+    """Lay the pages out in headless Chromium (layout.js: fit, fill, grow) and print the PDF.
+    Returns (layout log per page, overflowing pages, measurements or None)."""
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        br = p.chromium.launch(); pg = br.new_page()
+        pg.goto("file:///" + html_path.replace("\\", "/")); pg.wait_for_timeout(800); pg.evaluate("document.fonts.ready")
+        pg.add_script_tag(path=os.path.join(HERE, "layout.js"))
+        log = pg.evaluate("TribuneLayout.run()")
+        bad = pg.evaluate("TribuneLayout.overflow()")
+        extra = {"pages": pg.evaluate("TribuneLayout.measure()"), "cover": pg.evaluate("TribuneLayout.coverGeometry()")} if measure else None
+        pg.pdf(path=pdf_path, width=f"{PAGE_W}px", height=f"{PAGE_H}px", print_background=True, prefer_css_page_size=True); br.close()
+    return log, bad, extra
+
+def document_html(body):
+    return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>{esc(CFG["paper_name"])} {NOW:%Y-%m-%d}</title>'
+            f'<style>{CSS}</style></head><body>{body}</body></html>')
+
 def main():
     ensure_fonts()
     body, n = build_pages()
     outdir = os.path.join(HERE, "out"); os.makedirs(outdir, exist_ok=True)
-    doc = f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>{esc(CFG["paper_name"])} {NOW:%Y-%m-%d}</title><style>{CSS}</style></head><body>{body}</body></html>'
-    hp = os.path.join(HERE, "paper.html"); open(hp, "w", encoding="utf-8").write(doc)
-    from playwright.sync_api import sync_playwright
+    hp = os.path.join(HERE, "paper.html"); open(hp, "w", encoding="utf-8").write(document_html(body))
     pdf = os.path.join(outdir, f"tribune-{NOW:%Y-%m-%d}.pdf")
-    FIT_JS = """[...document.querySelectorAll('.pb')].map((pb, i) => {
-        let k = 0;
-        while (pb.scrollHeight - pb.clientHeight > 1) {
-            const items = [...pb.querySelectorAll('.fit')];
-            if (!items.length) break;
-            const by = new Map(); items.forEach(e => by.set(e.parentElement, (by.get(e.parentElement) || []).concat([e])));
-            let best = null; by.forEach(l => { if (!best || l.length >= best.length) best = l; });
-            best[best.length - 1].remove(); k++;
-        }
-        pb.querySelectorAll('.fitgroup').forEach(g => { if (!g.querySelector('.fit')) g.remove(); });   // no heading without items
-        return [i + 1, k];
-    }).filter(x => x[1] > 0)"""
-    with sync_playwright() as p:
-        br = p.chromium.launch(); pg = br.new_page()
-        pg.goto("file:///" + hp.replace("\\", "/")); pg.wait_for_timeout(800); pg.evaluate("document.fonts.ready")
-        # Auto-fit: on a page that is too tall, drop its bottom-most optional item (class "fit") until it fits.
-        cut = pg.evaluate(FIT_JS)
-        for i, k in cut: print(f"[fit] page {i}: dropped {k} item(s) to fit", file=sys.stderr)
-        bad = pg.evaluate("[...document.querySelectorAll('.pb')].map((e,i)=>[i+1,e.scrollHeight-e.clientHeight]).filter(x=>x[1]>1)")
-        for i, d in bad: print(f"[OVERFLOW] page {i}: content is {d}px too tall", file=sys.stderr)
-        pg.pdf(path=pdf, width=f"{PAGE_W}px", height=f"{PAGE_H}px", print_background=True, prefer_css_page_size=True); br.close()
+    log, bad, _ = render_pdf(hp, pdf)
+    for r in log:
+        if r["dropped"]: print(f"[fit] page {r['page']}: dropped {r['dropped']} item(s) to fit", file=sys.stderr)
+        if r["trimmed"]: print(f"[trim] page {r['page']}: shortened excerpts {r['trimmed']}x to fit", file=sys.stderr)
+        if r["story"] and r["story"]["cut"]: print(f"[story] page {r['page']}: showed {r['story']['shown']} of {r['story']['total']} paragraphs, last one cut", file=sys.stderr)
+    for i, d in bad: print(f"[OVERFLOW] page {i}: content is {d}px too tall", file=sys.stderr)
     import shutil; shutil.copyfile(pdf, os.path.join(outdir, "latest.pdf"))
     # front page as a full-screen sleep-screen image (Paperwhite 11: 1236x1648)
     import pymupdf

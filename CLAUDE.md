@@ -26,6 +26,11 @@ Host-specific details (SSH alias, server quirks) live in `CLAUDE.local.md`, whic
 - Never write secrets (API keys, the URL token, server IPs) into tracked files.
 - Plugin code: check KOReader's own source on the device (`/mnt/us/koreader/frontend/...`) before using an API; syntax-check with LuaJIT.
 
+## Tests (run before every push that touches layout, plugin or deploy)
+- `python tests/layout_qa.py` — layout across scenarios; the cover geometry is frozen in `tests/golden_cover.json` (re-record with `--update-golden` only for an approved cover change).
+- `python tests/test_plugin.py` — the Lua plugin in a simulated KOReader (`pip install lupa`). `python tests/test_watch.py` — the 08:30 check.
+- Layout is finished in `layout.js` (trim → fit → fill → grow). New optional items get `class="fit"`, growable photos `data-max`, excerpts `class="trim"`.
+
 ## Commands
 - Local build: `python build_pdf.py` (needs `pip install -r deploy/requirements.txt` and `python -m playwright install chromium`)
 - Server build now: `sudo systemctl start tribune-build.service`; log: `tail -n 30 ~/tribune/build.log`

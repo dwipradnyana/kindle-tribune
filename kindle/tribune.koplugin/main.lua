@@ -1,10 +1,12 @@
 --[[--
 Daily Tribune: fetch a daily PDF newspaper from your own server.
 
-* Wakes the Kindle at fetch_time (KOReader's WakeupMgr -> powerd rtcWakeup).
-* Also fetches when you wake the Kindle yourself after fetch_time and today's paper is missing.
+* Wakes the Kindle at fetch_time (KOReader's WakeupMgr -> powerd rtcWakeup), downloads the paper, goes back to sleep.
+* Also fetches when you wake the Kindle (or start KOReader) after fetch_time and today's paper is missing.
 * Saves the paper as /mnt/us/documents/Tribune.pdf (reading position reset to page 1 for each edition).
 * Optionally shows /mnt/us/tribune/frontpage.png as the sleep screen.
+* Keeps the Kindle light while it sleeps: the paper is closed before sleep and re-opened when you wake it, because
+  a big PDF held in RAM all night is what got KOReader killed once (it only has ~470 MB, shared with the Kindle system).
 Settings: /mnt/us/tribune/settings.txt   Log: /mnt/us/tribune/log.txt
 --]]--
 
@@ -28,6 +30,7 @@ local STATE_FILE = HOME .. "/state.txt"
 local LOG_FILE = HOME .. "/log.txt"
 local IMG_PATH = HOME .. "/frontpage.png"
 local PDF_PATH = (Device:isKindle() and "/mnt/us/documents" or HOME) .. "/Tribune.pdf"
+local VERSION = "2"
 
 -- One plugin instance exists per screen (file browser / reader); share state between them.
 local S = package.loaded["tribune_shared_state"] or {}
@@ -47,7 +50,9 @@ local function log(...)
 end
 
 local function readSettings()
-    local cfg = { url = "", fetch_time = "08:00", sleep_screen = "yes", wifi_off_after = "yes" }
+    local cfg = { url = "", fetch_time = "08:00", sleep_screen = "yes", wifi_off_after = "yes",
+                  open_on_wake = "yes",         -- open today's paper when you wake the Kindle
+                  close_before_sleep = "yes" }  -- close it before sleeping, to keep memory free
     local f = io.open(SETTINGS_FILE, "r")
     if f then
         for line in f:lines() do
@@ -83,6 +88,10 @@ local function saveState(st)
     f:close()
 end
 
+local function setState(k, v)
+    local st = readState(); st[k] = v; saveState(st)
+end
+
 local function today() return os.date("%Y-%m-%d") end
 
 local function secondsUntil(hour, min)
@@ -97,6 +106,46 @@ end
 local function isPastFetchTime(cfg)
     local t = os.date("*t")
     return t.hour > cfg.hour or (t.hour == cfg.hour and t.min >= cfg.min)
+end
+
+-- Free RAM in MiB (the Kindle has ~470 MB in total; KOReader starts warning below 20%).
+local function memFreeMiB()
+    local ok, free = pcall(function() return (require("util").calcFreeMem()) end)
+    return (ok and free) and math.floor(free / 1048576) or -1
+end
+
+local function batteryPercent()
+    local ok, cap = pcall(function() return Device:getPowerDevice():getCapacity() end)
+    return (ok and cap) or -1
+end
+
+-- Release what KOReader can spare: its page cache and any garbage. Cheap and safe.
+local function trimMemory(why)
+    local before = memFreeMiB()
+    pcall(function() require("cache"):clear() end)
+    collectgarbage("collect"); collectgarbage("collect")
+    log("memory trim (" .. why .. "): free " .. before .. " -> " .. memFreeMiB() .. " MiB")
+end
+
+-- Ask the Kindle's power daemon not to go back to sleep for a while. Logged, so the log shows whether it was accepted.
+local function deferSuspend(secs, why)
+    if not Device:isKindle() then return end
+    local rc = os.execute("lipc-set-prop -i com.lab126.powerd deferSuspend " .. tostring(secs) .. " >/dev/null 2>&1")
+    log("deferSuspend " .. secs .. " s (" .. why .. ") ->", tostring(rc))
+end
+
+-- The reader showing today's paper, if it is open right now.
+local function openPaperUI()
+    local ok, ui = pcall(function() return require("apps/reader/readerui").instance end)
+    if ok and ui and ui.document and ui.document.file == PDF_PATH then return ui end
+end
+
+local function closePaper(why)
+    local ui = openPaperUI()
+    if not ui then return false end
+    local ok, err = pcall(function() ui:onHome() end)      -- same as the Home gesture: close the book, show the file browser
+    log("paper closed (" .. why .. ")", ok and "" or tostring(err))
+    return ok
 end
 
 -- Download url to path via a .part file. Returns true, or false + reason.
@@ -141,15 +190,41 @@ function Tribune:init()
     S.instance = self
     self.ui.menu:registerToMainMenu(self)
     self:scheduleNext()
+    if not S.started then          -- once per KOReader start, not once per screen
+        S.started = true
+        log("plugin v" .. VERSION .. " started; free " .. memFreeMiB() .. " MiB; battery " .. batteryPercent() .. "%")
+        self:hookWakeup()
+        UIManager:scheduleIn(10, function() if S.instance then S.instance:onStartup() end end)
+    end
 end
 
 function Tribune:onCloseWidget()
     if S.instance == self then S.instance = nil end
 end
 
+-- KOReader waits 15 s after an alarm wake-up before it runs our job (to tell the alarm from a button press).
+-- If the Kindle drifts back to sleep inside that window the job never runs, so hold it awake from the first moment.
+function Tribune:hookWakeup()
+    local powerd = Device.powerd
+    if not (Device:isKindle() and powerd and powerd.wakeupFromSuspend) or S.wake_hooked then return end
+    S.wake_hooked = true
+    local original = powerd.wakeupFromSuspend
+    powerd.wakeupFromSuspend = function(pd, ...)
+        log("woke from sleep (free " .. memFreeMiB() .. " MiB); holding the Kindle awake while KOReader checks the alarm")
+        deferSuspend(60, "wake")
+        return original(pd, ...)
+    end
+end
+
 -- Stable callback references (so removeTasks/unschedule work across instances).
 S.wake_cb = S.wake_cb or function()
-    if S.instance then S.instance:onScheduledWake() end
+    if S.instance then S.instance:onScheduledWake("wake") end
+end
+S.retry_cb = S.retry_cb or function()
+    if S.instance and readState().last_fetch ~= today() then S.instance:onScheduledWake("retry") end
+end
+S.test_cb = S.test_cb or function()
+    if S.instance then S.instance:onScheduledWake("test") end
 end
 S.timer_cb = S.timer_cb or function()
     if S.instance then S.instance:fetch{ silent = true, reason = "timer" } end
@@ -171,27 +246,81 @@ function Tribune:scheduleNext()
     S.next_run = os.time() + secs
 end
 
-function Tribune:onScheduledWake()
-    log("scheduled wake-up")
-    -- Ask powerd for more time before it suspends again (harmless if unsupported).
-    if Device:isKindle() then
-        os.execute("lipc-set-prop -i com.lab126.powerd deferSuspend 120 >/dev/null 2>&1")
-    end
-    self:fetch{ silent = true, reason = "wake", from_wake = true }
+-- The timed job: wake, fetch, tidy up, sleep. Same path for the daily alarm, retries and the test.
+function Tribune:onScheduledWake(reason)
+    S.in_wake = true
+    UIManager:scheduleIn(300, function() S.in_wake = false end)     -- never stay in "timed job" mode
+    setState("last_wake", os.date("%Y-%m-%d %H:%M:%S") .. " (" .. tostring(reason) .. ")")
+    log("TIMED WAKE-UP (" .. tostring(reason) .. "): job started; free " .. memFreeMiB() .. " MiB; battery " .. batteryPercent() .. "%")
+    deferSuspend(120, "timed job")
+    self:fetch{ silent = true, reason = reason == "test" and "test" or "wake", from_wake = true }
     self:scheduleNext()
+end
+
+-- If the timed job fails (Wi-Fi not up yet, server busy), try again in 3 minutes, up to 3 times.
+function Tribune:retryLater(why)
+    if S.retry_day ~= today() then S.retry_day = today(); S.retries = 0 end
+    S.retries = (S.retries or 0) + 1
+    S.in_wake = false
+    if S.retries > 3 or not Device.wakeup_mgr then
+        log("giving up for now (" .. tostring(why) .. "); it will try again when you wake the Kindle")
+        return
+    end
+    log("retry " .. S.retries .. "/3 in 3 minutes (" .. tostring(why) .. ")")
+    Device.wakeup_mgr:removeTasks(nil, S.retry_cb)
+    Device.wakeup_mgr:addTask(180, S.retry_cb)
+    UIManager:scheduleIn(180, S.retry_cb)
 end
 
 function Tribune:onSuspend()
     self:scheduleNext()
+    local cfg = readSettings()
+    local open = openPaperUI() ~= nil
+    log("going to sleep; free " .. memFreeMiB() .. " MiB; paper open: " .. tostring(open))
+    if open and cfg.close_before_sleep == "yes" and not S.in_wake then
+        S.reopen = true                                         -- put it back in front of you when you wake it
+        UIManager:nextTick(function() closePaper("before sleep"); trimMemory("before sleep") end)
+    else
+        trimMemory("before sleep")
+    end
 end
 
 function Tribune:onResume()
     self:scheduleNext()
     local cfg = readSettings()
-    if cfg.url ~= "" and isPastFetchTime(cfg) and readState().last_fetch ~= today() then
-        -- You woke it up yourself and today's paper is missing: get it now.
+    if cfg.url == "" or S.in_wake then return end              -- a timed job is running: it does its own tidying
+    if isPastFetchTime(cfg) and readState().last_fetch ~= today() then
+        -- You woke it up yourself and today's paper is missing: get it now (it opens when it arrives).
         UIManager:scheduleIn(3, function() self:fetch{ silent = true, reason = "resume" } end)
+    else
+        self:maybeOpenPaper("wake")
     end
+end
+
+-- After KOReader is (re)started, e.g. you launched it again after it was closed.
+function Tribune:onStartup()
+    local cfg = readSettings()
+    if cfg.url == "" then return end
+    if isPastFetchTime(cfg) and readState().last_fetch ~= today() then
+        self:fetch{ silent = true, reason = "start" }
+    else
+        self:maybeOpenPaper("start")
+    end
+end
+
+-- Open the paper when you wake the Kindle: the first time each day, and again whenever we closed it for sleep.
+function Tribune:maybeOpenPaper(why)
+    local cfg = readSettings()
+    if cfg.open_on_wake ~= "yes" or not lfs.attributes(PDF_PATH, "mode") then S.reopen = false; return end
+    local st = readState()
+    local first_today = st.last_fetch == today() and st.opened ~= today()
+    if not (S.reopen or first_today) then return end
+    local ui = require("apps/reader/readerui").instance
+    if ui and ui.document then S.reopen = false; return end    -- you are reading something else: leave it alone
+    S.reopen = false
+    setState("opened", today())
+    log("opening today's paper (" .. why .. ")")
+    UIManager:nextTick(function() if S.instance then S.instance:openPaper() end end)
 end
 
 function Tribune:applySleepScreen(enable)
@@ -240,6 +369,7 @@ function Tribune:fetch(opts)
         if not ok then
             log("fetch crashed:", err)
             S.busy = false
+            if opts.from_wake then self:retryLater("crash") end
         end
     end
     if NetworkMgr:isOnline() then
@@ -250,6 +380,7 @@ function Tribune:fetch(opts)
         if status == false then
             log("Wi-Fi connection failed (" .. tostring(opts.reason) .. ")")
             S.busy = false
+            if opts.from_wake then self:retryLater("no Wi-Fi") end
         end
         -- safety: never stay busy forever
         UIManager:scheduleIn(180, function() S.busy = false end)
@@ -262,13 +393,15 @@ end
 function Tribune:doFetch(cfg, opts, wifi_was_on)
     log("fetching (" .. tostring(opts.reason) .. ") from", cfg.url)
     lfs.mkdir(HOME)
-    local ok, part = download(cfg.url .. "latest.pdf", PDF_PATH, true)
+    -- The query string tells the server's log how the Kindle is doing (battery, why it fetched); the server ignores it.
+    local ok, part = download(cfg.url .. "latest.pdf?r=" .. tostring(opts.reason) .. "&bat=" .. batteryPercent() .. "&v=" .. VERSION, PDF_PATH, true)
     if not ok then
         log("failed:", part)
         S.busy = false
         if not opts.silent then
             UIManager:show(InfoMessage:new{ text = _("Daily Tribune: download failed.\n\n") .. part })
         end
+        if opts.from_wake then self:retryLater("download failed") end
         return
     end
     local img_ok, img_part = download(cfg.url .. "frontpage.png", IMG_PATH, false)
@@ -284,6 +417,7 @@ function Tribune:doFetch(cfg, opts, wifi_was_on)
         pcall(function() DocSettings:open(PDF_PATH):purge() end)
     end
 
+    if opts.from_wake and openPaperUI() then closePaper("before installing the new edition") end   -- no reload of a big PDF in the night
     local doc = self.ui and self.ui.document
     if doc and doc.file == PDF_PATH and self.ui.reloadDocument then
         self.ui:reloadDocument(function() install() end)
@@ -294,6 +428,7 @@ function Tribune:doFetch(cfg, opts, wifi_was_on)
     local st = readState()
     st.last_fetch = today()
     st.last_fetch_time = os.date("%Y-%m-%d %H:%M")
+    st.opened = nil                                     -- a new edition: it may be opened again
     saveState(st)
     log("ok: new edition saved", img_ok and "(with front page image)" or "(no image)")
 
@@ -304,10 +439,22 @@ function Tribune:doFetch(cfg, opts, wifi_was_on)
     if opts.from_wake and cfg.wifi_off_after == "yes" and not wifi_was_on then
         UIManager:scheduleIn(2, function() NetworkMgr:turnOffWifi() end)
     end
-    if not opts.from_wake then
+    S.busy = false
+    S.retries = 0
+    if opts.from_wake then
+        -- Done. Leave the Kindle light and let it sleep again.
+        trimMemory("timed job done")
+        UIManager:scheduleIn(4, function()
+            log("TIMED WAKE-UP: job finished; free " .. memFreeMiB() .. " MiB; letting the Kindle sleep")
+            deferSuspend(0, "job finished")
+            S.in_wake = false
+        end)
+    elseif opts.reason == "resume" or opts.reason == "start" then
+        S.reopen = false
+        UIManager:scheduleIn(1, function() if S.instance then S.instance:maybeOpenPaper(opts.reason) end end)
+    else
         UIManager:show(Notification:new{ text = _("Today's Daily Tribune is ready.") })
     end
-    S.busy = false
 end
 
 function Tribune:openPaper()
@@ -315,11 +462,26 @@ function Tribune:openPaper()
         UIManager:show(InfoMessage:new{ text = _("No paper downloaded yet. Use 'Fetch today's paper now'.") })
         return
     end
-    if self.ui.document then
-        self.ui:switchDocument(PDF_PATH)
+    if openPaperUI() then return end
+    local RUI = require("apps/reader/readerui")
+    if RUI.instance and RUI.instance.document then
+        RUI.instance:switchDocument(PDF_PATH)
     else
-        require("apps/reader/readerui"):showReader(PDF_PATH)
+        RUI:showReader(PDF_PATH)
     end
+end
+
+-- Test of the whole timed path with the Kindle asleep: wake in 3 minutes, fetch, sleep again.
+function Tribune:startTest()
+    if not Device.wakeup_mgr then
+        UIManager:show(InfoMessage:new{ text = _("This device cannot be woken by a timer, so the 8 AM download cannot work here.") })
+        return
+    end
+    S.test_started = os.time()
+    Device.wakeup_mgr:removeTasks(nil, S.test_cb)
+    Device.wakeup_mgr:addTask(180, S.test_cb)
+    log("TEST: timed wake-up requested in 180 s; waiting for you to put the Kindle to sleep")
+    UIManager:show(InfoMessage:new{ text = _("Test started.\n\nPress the power button NOW to put the Kindle to sleep.\n\nAbout 3 minutes later it should wake by itself, download the paper and go back to sleep. Do not touch it.\n\nThen read tribune/log.txt, or open this menu > Status.") })
 end
 
 function Tribune:statusText()
@@ -331,7 +493,10 @@ function Tribune:statusText()
         _("Daily download at: ") .. cfg.fetch_time,
         _("Next scheduled download: ") .. next_run,
         _("Last download: ") .. (st.last_fetch_time or _("never")),
+        _("Last timed wake-up: ") .. (st.last_wake or _("never")),
         _("Sleep screen: ") .. (cfg.sleep_screen == "yes" and _("front page") or _("unchanged")),
+        _("Opens when you wake it: ") .. cfg.open_on_wake .. " · closed for sleep: " .. cfg.close_before_sleep,
+        _("Free memory: ") .. memFreeMiB() .. " MiB · battery " .. batteryPercent() .. "%",
         _("Timed wake-up supported: ") .. (Device.wakeup_mgr and _("yes") or _("no")),
     }, "\n")
 end
@@ -363,6 +528,10 @@ function Tribune:addToMainMenu(menu_items)
                     end
                     self:applySleepScreen(not on)
                 end,
+            },
+            {
+                text = _("Test the timed wake-up (3 min)"),
+                callback = function() self:startTest() end,
             },
             {
                 text = _("Status"),

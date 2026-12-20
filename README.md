@@ -125,6 +125,15 @@ The plugin then:
 **Backup:** add the `opds.xml` URL as an OPDS catalog in KOReader (Search → OPDS catalog) to download any of the last 8 editions by hand.
 Details: [deploy/KINDLE_SETUP.md](deploy/KINDLE_SETUP.md).
 
+## Tests
+
+```bash
+python tests/layout_qa.py        # builds the paper from 13 synthetic scenarios and checks margins, text size, blank space, links, the cover
+python tests/test_plugin.py      # runs the KOReader plugin in a simulated KOReader (needs: pip install lupa)
+python tests/test_watch.py       # the 08:30 download check
+```
+They need no network and no personal config. They don't replace a test on the real Kindle (Daily Tribune → *Test the timed wake-up*).
+
 ## Security & privacy
 
 - The server is public so the Kindle can reach it; the random token in the path is the only protection. Treat the URL like a password.
@@ -152,7 +161,8 @@ This is a **personal-use** project: it reformats publicly available feeds for on
 | A section shows old data | The source failed, so the paper reused its last good result (kept in `cache/`, up to 48 h). The log shows `[stale] <source>` |
 | A section is missing | `tail -n 30 build.log` on the server — look for `[warn] <source>` (often a site blocking server IPs) and no cache younger than 48 h |
 | `[OVERFLOW] page N` in the log | Too much content even after auto-fit (`[fit]` lines) dropped the optional items; reduce item counts for that section |
-| Kindle didn't update | `tribune/log.txt` on the Kindle; Daily Tribune → Status; Kindle must be asleep, not powered off |
+| Kindle didn't update | `tribune/log.txt` on the Kindle; Daily Tribune → Status; Kindle must be asleep (not powered off) with KOReader running. Book cover instead of the paper = KOReader was killed, see [deploy/KINDLE_SETUP.md](deploy/KINDLE_SETUP.md) |
+| Phone alert at 08:30 | The server checks every morning that the paper was built and the Kindle downloaded it; set `NTFY_TOPIC` in the server's `.env` and subscribe in the ntfy app |
 | Download fails | URL must end with `/`, use port 8090, and the firewall rule must be open |
 | No "Today in 60 seconds" box | Key not set, or free-tier quota hit — the log shows which model was tried |
 | No Substack page | `substack:` in `config.yaml` is empty, or no feed could be read (see `[warn]` / `[stale]` lines) |

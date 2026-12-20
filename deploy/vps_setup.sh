@@ -35,7 +35,7 @@ mkdir -p out public
 echo "nothing here" > public/index.html          # stops the server from listing folders
 ln -sfn "$APP/out" "public/$TOKEN"
 if [ ! -f .env ]; then
-  printf 'GEMINI_API_KEY=\n' > .env
+  printf 'GEMINI_API_KEY=\nNTFY_TOPIC=\n' > .env     # NTFY_TOPIC: where the 08:30 check sends a phone alert (optional)
 fi
 chmod 600 .env .token
 
@@ -77,8 +77,27 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 UNIT
+echo "==> 5b/6 Morning check at 08:30 (alerts you if the Kindle did not download the paper)"
+sudo tee /etc/systemd/system/tribune-watch.service >/dev/null <<UNIT
+[Unit]
+Description=Check that today's Tribune was built and downloaded by the Kindle
+After=network-online.target
+[Service]
+Type=oneshot
+User=$USER_NAME
+WorkingDirectory=$APP
+ExecStart=$APP/.venv/bin/python $APP/deploy/check_kindle.py
+UNIT
+sudo tee /etc/systemd/system/tribune-watch.timer >/dev/null <<UNIT
+[Unit]
+Description=Morning check of the Daily Tribune
+[Timer]
+OnCalendar=*-*-* 08:30:00 $TZ_NAME
+[Install]
+WantedBy=timers.target
+UNIT
 sudo systemctl daemon-reload
-sudo systemctl enable --now tribune-web.service tribune-build.timer
+sudo systemctl enable --now tribune-web.service tribune-build.timer tribune-watch.timer
 
 echo "==> 6/6 Open port $PORT in the VPS firewall"
 if command -v firewall-cmd >/dev/null && sudo firewall-cmd --state >/dev/null 2>&1; then
@@ -102,3 +121,5 @@ echo
 echo "STILL TO DO: in Oracle Cloud console > your instance > Subnet > Security List,"
 echo "             add an Ingress Rule: Source 0.0.0.0/0, TCP, destination port $PORT."
 echo "Optional AI: nano $APP/.env   (put your Gemini key after GEMINI_API_KEY=)"
+echo "Optional phone alert if the Kindle misses its download: pick a private topic name, put it after NTFY_TOPIC= in .env,"
+echo "             and subscribe to it in the ntfy app (https://ntfy.sh)."

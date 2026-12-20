@@ -1,0 +1,25 @@
+# Config used by tests/layout_qa.py: generic, no personal data, no network (every source is replaced by test data).
+paper_name: "dp's Daily Tribune"
+owner_name: "Friend"
+timezone: "Asia/Makassar"
+location: {name: "Badung, Bali", lat: -8.54, lon: 115.18}
+temperature_unit: celsius
+news_feeds:
+  - {name: "BBC", url: "https://example.invalid/bbc"}
+  - {name: "NPR", url: "https://example.invalid/npr"}
+niche_feeds:
+  - {name: "The Verge", url: "https://example.invalid/verge"}
+  - {name: "TechCrunch", url: "https://example.invalid/tc"}
+hacker_news: true
+calendar_ics_url: ""
+indonesia_feeds:
+  - {name: "BBC Indonesia", url: "https://example.invalid/bbci"}
+  - {name: "Antara", url: "https://example.invalid/antara"}
+  - {name: "Antara Bali", url: "https://example.invalid/bali"}
+  - {name: "CNBC Indonesia", url: "https://example.invalid/cnbc"}
+  - {name: "The Bali Sun", url: "https://example.invalid/sun"}
+markets:
+  stocks: []
+  tiles: ["IHSG (Jakarta)", "S&P 500", "Gold (per oz)", "Bitcoin"]
+substack: []
+ai: {provider: none, model: ""}

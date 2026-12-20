@@ -37,7 +37,14 @@ Substack, Comics, The Almanac, optional The Day Ahead) · then one page per full
 
 A page holds about 190 words of story text at this size, so a "full story" page is the opening of the article plus a QR code for the rest.
 
-## Fitting
+## Fitting and filling
+
+Every edition has different amounts of content, so `layout.js` adjusts each page after layout: **trim** (shorten `.trim` excerpts a little at a time),
+**fit** (drop `.fit` items), **fill** (story pages run to the last line, the last paragraph cut at a sentence) and **grow** (spare height goes to photos, then
+into section and row spacing), so pages end flush with the footer. A lead without a photo shows its summary set large instead. The cover is excluded:
+its photo stretches by CSS. `tests/layout_qa.py` checks this on 13 scenarios.
+
+### Details of fit
 
 Optional items carry the class `fit`. After layout, a page that is too tall drops its last `fit` item, taking it from the group with
 the most items so columns shrink evenly. `[fit] page N: dropped K item(s)` is logged; `[OVERFLOW]` means even that was not enough.
