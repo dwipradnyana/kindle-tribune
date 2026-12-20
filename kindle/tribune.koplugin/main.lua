@@ -146,6 +146,21 @@ local function holdAwake(on, why)
     log("hold awake " .. (on and "on" or "off") .. " (" .. why .. ") ->", tostring(rc))
 end
 
+-- Is the server really reachable? "Wi-Fi connected" only means linked to the router; the address and route may still be missing
+-- ("Network is unreachable"), which is what the first timed download ran into. A plain TCP connect to the server tells the truth.
+local function serverReachable(url)
+    local host, port = url:match("^https?://([^/:]+):?(%d*)")
+    if not host then return true end
+    local ok = pcall(function()
+        local c = require("socket").tcp()
+        c:settimeout(3)
+        local r = c:connect(host, tonumber(port) or 80)
+        c:close()
+        if not r then error("unreachable") end
+    end)
+    return ok
+end
+
 -- The reader showing today's paper, if it is open right now.
 local function openPaperUI()
     local ok, ui = pcall(function() return require("apps/reader/readerui").instance end)
@@ -408,6 +423,24 @@ function Tribune:refreshSleepScreen()
     if not ok then log("sleep screen refresh failed:", err) end
 end
 
+-- Poll every few seconds until the server answers (up to ~1 minute), then call cb(true); cb(false) if it never does.
+function Tribune:whenServerReachable(cfg, cb)
+    local tries = 0
+    local function poll()
+        tries = tries + 1
+        if serverReachable(cfg.url) then
+            if tries > 1 then log("network ready after " .. tries .. " checks") end
+            return cb(true)
+        end
+        if tries >= 15 then
+            log("server not reachable after " .. tries .. " checks (Wi-Fi " .. wifiState() .. ")")
+            return cb(false)
+        end
+        UIManager:scheduleIn(3, poll)
+    end
+    poll()
+end
+
 function Tribune:fetch(opts)
     opts = opts or {}
     if S.busy then return end
@@ -421,12 +454,22 @@ function Tribune:fetch(opts)
     S.busy = true
     local wifi_was_on = NetworkMgr:isWifiOn()
     local run = function()
-        local ok, err = pcall(function() self:doFetch(cfg, opts, wifi_was_on) end)
-        if not ok then
-            log("fetch crashed:", err)
-            S.busy = false
-            if opts.from_wake then self:retryLater("crash") end
-        end
+        self:whenServerReachable(cfg, function(reachable)
+            if not reachable then
+                S.busy = false
+                if not opts.silent then
+                    UIManager:show(InfoMessage:new{ text = _("Daily Tribune: cannot reach the server.\n\nIs Wi-Fi connected?") })
+                end
+                if opts.from_wake and S.instance then S.instance:retryLater("server not reachable") end
+                return
+            end
+            local ok, err = pcall(function() self:doFetch(cfg, opts, wifi_was_on) end)
+            if not ok then
+                log("fetch crashed:", err)
+                S.busy = false
+                if opts.from_wake and S.instance then S.instance:retryLater("crash") end
+            end
+        end)
     end
     if NetworkMgr:isOnline() then
         run()

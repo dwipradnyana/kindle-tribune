@@ -68,7 +68,7 @@ DEVICE = { wakeup_mgr = WAKEUP, powerd = POWERD }
 function DEVICE:isKindle() return true end
 function DEVICE:getPowerDevice() return { getCapacity = function() return 77 end } end
 
-NET = { online = false, wifi = false, fail_next = 0, downloads = {} }
+NET = { online = false, wifi = false, fail_next = 0, unreachable = 0, downloads = {} }
 function NET:isWifiOn() return self.wifi end
 function NET:isOnline() return self.online end
 function NET:turnOnWifiAndWaitForConnection(cb)
@@ -106,7 +106,14 @@ package.preload["apps/reader/readerui"] = function() return READER end
 package.preload["datastorage"] = function() return { getDataDir = function() return TMP end } end
 package.preload["ltn12"] = function() return { sink = { file = function(fh) return function(chunk) if chunk then fh:write(chunk) else fh:close() end return 1 end end } } end
 package.preload["socketutil"] = function() return { set_timeout = function() end, reset_timeout = function() end, FILE_BLOCK_TIMEOUT = 1, FILE_TOTAL_TIMEOUT = 1 } end
-package.preload["socket"] = function() return { skip = function(n, ...) return select(n + 1, ...) end } end
+package.preload["socket"] = function()
+    return { skip = function(n, ...) return select(n + 1, ...) end,
+             tcp = function() return { settimeout = function() end, close = function() end,
+                connect = function(self, host, port)        -- Wi-Fi is linked but there is no route yet, for the first N tries
+                    if NET.unreachable > 0 then NET.unreachable = NET.unreachable - 1; return nil, "Network is unreachable" end
+                    return 1
+                end } end }
+end
 package.preload["socket.http"] = function()
     return { request = function(req)
         NET.downloads[#NET.downloads + 1] = req.url
@@ -239,8 +246,29 @@ def scenario_wifi_never_comes_up():
     lua.execute("NET.no_connect = false; RUN(200)")
     check("the retry succeeds once Wi-Fi works", os.path.exists(tmp + "/documents/Tribune.pdf") and "TIMED WAKE-UP: job finished" in log_text(tmp), log_text(tmp)[-500:])
 
+def scenario_route_not_ready():
+    print("7. Wi-Fi is linked but the network is not ready yet (what the second real test hit)")
+    lua, t, tmp = fresh()
+    lua.execute("RUN(0)"); t.init(t)
+    lua.execute("POWER_STATE = 'screenSaver'; NET.unreachable = 3; S = package.loaded['tribune_shared_state']; S.wake_cb(); RUN(40)")
+    lg = log_text(tmp)
+    check("it waits until the server answers instead of failing at once", "network ready after 4 checks" in lg, lg[-500:])
+    check("then downloads in the same job, with no retry needed", os.path.exists(tmp + "/documents/Tribune.pdf") and "retry 1/3" not in lg and "TIMED WAKE-UP: job finished" in lg, lg[-500:])
+    check("the download came after the waiting, not before", lg.index("network ready") < lg.index("fetching (wake)"))
+
+def scenario_server_never_reachable():
+    print("8. The server never becomes reachable")
+    lua, t, tmp = fresh()
+    lua.execute("RUN(0)"); t.init(t)
+    lua.execute("POWER_STATE = 'screenSaver'; NET.unreachable = 999; S = package.loaded['tribune_shared_state']; S.wake_cb(); RUN(80)")
+    lg = log_text(tmp)
+    check("it gives up waiting after about a minute and says why", "server not reachable after 15 checks" in lg, lg[-500:])
+    check("no download is attempted, a retry is booked, the Kindle sleeps again", urls(lua) == "" and "retry 1/3" in lg and "putting the Kindle back to sleep" in lg, lg[-500:])
+    lua.execute("NET.unreachable = 0; RUN(260)")
+    check("the retry succeeds when the network is back", os.path.exists(tmp + "/documents/Tribune.pdf") and "TIMED WAKE-UP: job finished" in log_text(tmp), log_text(tmp)[-600:])
+
 if __name__ == "__main__":
-    for s in (scenario_timed_job, scenario_retry, scenario_sleep_and_wake, scenario_first_wake_of_day, scenario_restart_and_test_menu, scenario_wifi_never_comes_up):
+    for s in (scenario_timed_job, scenario_retry, scenario_sleep_and_wake, scenario_first_wake_of_day, scenario_restart_and_test_menu, scenario_wifi_never_comes_up, scenario_route_not_ready, scenario_server_never_reachable):
         s()
     print(f"\n{sum(CHECKS)}/{len(CHECKS)} checks passed")
     sys.exit(0 if all(CHECKS) else 1)
