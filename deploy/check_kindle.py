@@ -60,7 +60,8 @@ def main():
     built_ts = os.path.getmtime(pdf) if os.path.exists(pdf) and dt.datetime.fromtimestamp(os.path.getmtime(pdf), tz).date() == now.date() else None
     journal = subprocess.run(["journalctl", "-u", "tribune-web", "--since", "yesterday", "--no-pager", "-o", "short-unix"],
                              capture_output=True, text=True).stdout
-    downloads = parse_downloads(journal, built_ts or 0) if built_ts else []
+    since = now.replace(hour=6, minute=0, second=0, microsecond=0).timestamp()      # 06:00 local: before the 07:45 build, so later rebuilds do not hide a download
+    downloads = parse_downloads(journal, since) if built_ts else []
     ok, message = decide(now, built_ts, downloads, tz)
     print(message)
     if not ok: notify("dp's Daily Tribune", message)
