@@ -35,7 +35,7 @@ mkdir -p out public
 echo "nothing here" > public/index.html          # stops the server from listing folders
 ln -sfn "$APP/out" "public/$TOKEN"
 if [ ! -f .env ]; then
-  printf 'GEMINI_API_KEY=\nDISCORD_WEBHOOK_URL=\nNTFY_TOPIC=\n' > .env     # the last two: where the 08:30 check sends an alert (optional, either or both)
+  printf 'GEMINI_API_KEY=\nKUMA_PUSH_URL=\nNTFY_TOPIC=\n' > .env     # the last two: where the 08:30 check reports (optional): an Uptime Kuma push URL, ntfy topic
 fi
 chmod 600 .env .token
 
@@ -121,5 +121,6 @@ echo
 echo "STILL TO DO: in Oracle Cloud console > your instance > Subnet > Security List,"
 echo "             add an Ingress Rule: Source 0.0.0.0/0, TCP, destination port $PORT."
 echo "Optional AI: nano $APP/.env   (put your Gemini key after GEMINI_API_KEY=)"
-echo "Optional alert if the Kindle misses its download: a Discord webhook URL after DISCORD_WEBHOOK_URL= in .env,"
-echo "             or a private topic name after NTFY_TOPIC= (then subscribe in the ntfy app). Test: python deploy/check_kindle.py --test"
+echo "Optional alert if the Kindle misses its download: create a Push monitor in Uptime Kuma and put its URL after KUMA_PUSH_URL= in .env"
+echo "             (Kuma then alerts you through its own channels, e.g. Discord). Or a private topic after NTFY_TOPIC= for the ntfy app."
+echo "             Test: .venv/bin/python deploy/check_kindle.py --test"

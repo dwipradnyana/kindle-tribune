@@ -33,23 +33,33 @@ ok, msg = c.decide(NOW, None, [], TZ)
 check("not built: alert says the build failed", not ok and "NOT built" in msg)
 check("no secrets in the messages", "TOK" not in msg and "1.2.3.4" not in msg)
 
-# --- notifications
+# --- reporting to Uptime Kuma
 import types
-posts = []
+calls = []
 class Resp:
-    def __init__(self, code): self.status_code = code; self.ok = code < 400
-fake = types.ModuleType("requests"); fake.post = lambda url, **kw: (posts.append((url, kw)) or Resp(204 if "discord" in url else 200))
+    def __init__(self, code, ok=True): self.status_code = code; self.ok = code < 400; self._ok = ok
+    def json(self): return {"ok": self._ok}
+fake = types.ModuleType("requests")
+fake.get = lambda url, **kw: (calls.append((url, kw)) or Resp(200))
+fake.post = lambda url, **kw: (calls.append((url, kw)) or Resp(200))
 sys.modules["requests"] = fake
-HOOK = "https://discord.com/api/webhooks/123456789012345678/abc-DEF_ghi123"
+PUSH = "https://kuma.example.org/api/push/AbC123xyz"
 def env(**kv): c.read_env = lambda name: kv.get(name, "")
-env(DISCORD_WEBHOOK_URL=HOOK)
-sent = c.notify("Title", "Kindle has not downloaded today's paper.")
-check("Discord: posts to the webhook and reports it", sent == ["discord"] and posts[0][0] == HOOK)
-check("Discord: message has the title and text, and cannot ping @everyone", "**Title**" in posts[0][1]["json"]["content"] and posts[0][1]["json"]["allowed_mentions"] == {"parse": []})
-posts.clear(); env(DISCORD_WEBHOOK_URL="https://evil.example/api/webhooks/1/x")
-check("a URL that is not a Discord webhook is never posted to", c.notify("T", "m") == [] and not posts)
-posts.clear(); env(DISCORD_WEBHOOK_URL=HOOK, NTFY_TOPIC="topic123")
-check("both channels can be on at once", sorted(c.notify("T", "m")) == ["discord", "ntfy"] and len(posts) == 2)
-posts.clear(); env()
-check("no channel set: sends nothing", c.notify("T", "m") == [] and not posts)
+env(KUMA_PUSH_URL=PUSH + "?status=up&msg=OK&ping=")        # a copied URL comes with its own query string
+check("Kuma: all fine -> status=up", c.push_kuma(True, "OK: all good") is True and calls[-1][1]["params"]["status"] == "up")
+check("Kuma: the copied query string is replaced, not duplicated", calls[-1][0] == PUSH and "?" not in calls[-1][0])
+check("Kuma: a problem -> status=down with the reason", c.push_kuma(False, "The Kindle has not downloaded today's paper.") and calls[-1][1]["params"]["status"] == "down" and "Kindle" in calls[-1][1]["params"]["msg"])
+c.push_kuma(False, "x" * 1000)
+check("Kuma: the message is shortened", len(calls[-1][1]["params"]["msg"]) <= 240)
+calls.clear(); env(KUMA_PUSH_URL="https://evil.example/collect?x=1")
+check("a URL that is not a Kuma push URL is never called", c.push_kuma(False, "m") is None and not calls)
+env()
+check("no Kuma URL: nothing is sent and the caller can tell", c.push_kuma(True, "m") is None and not calls)
+fake.get = lambda url, **kw: Resp(404, ok=False)
+env(KUMA_PUSH_URL=PUSH)
+check("Kuma refuses (unknown token): reported as not delivered", c.push_kuma(False, "m") is False)
+fake.get = lambda url, **kw: (_ for _ in ()).throw(ConnectionError("down"))
+check("Kuma unreachable: no crash, reported as not delivered", c.push_kuma(False, "m") is False)
+calls.clear(); env(NTFY_TOPIC="topic123")
+check("ntfy still works as an optional second channel", c.notify("T", "m") is True and calls and "ntfy.sh/topic123" in calls[0][0])
 print(f"\n{sum(OK)}/{len(OK)} checks passed"); sys.exit(0 if all(OK) else 1)

@@ -20,7 +20,7 @@ on the Kindle drive (create both by copying from `tribune/kindle/` in this proje
   The same happens when you start KOReader again after it was closed.
 - Each new edition opens on the front page (old reading position is reset).
 - The Kindle must be asleep (not powered off) and KOReader must be running for the timed wake-up.
-- The server notices when the Kindle did not download by 08:30 and can message you on Discord or ntfy (`DISCORD_WEBHOOK_URL` / `NTFY_TOPIC` in the server's `.env`).
+- The server notices when the Kindle did not download by 08:30 and tells Uptime Kuma, which alerts you through its own channels (`KUMA_PUSH_URL` in the server's `.env`); ntfy is an optional alternative (`NTFY_TOPIC`).
 
 ## Test the timed wake-up (do this after installing or updating the plugin)
 1. Connect to Wi-Fi once, then Daily Tribune > **Test the timed wake-up (3 min)**.
