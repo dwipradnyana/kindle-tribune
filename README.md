@@ -162,7 +162,7 @@ This is a **personal-use** project: it reformats publicly available feeds for on
 | A section is missing | `tail -n 30 build.log` on the server — look for `[warn] <source>` (often a site blocking server IPs) and no cache younger than 48 h |
 | `[OVERFLOW] page N` in the log | Too much content even after auto-fit (`[fit]` lines) dropped the optional items; reduce item counts for that section |
 | Kindle didn't update | `tribune/log.txt` on the Kindle; Daily Tribune → Status; Kindle must be asleep (not powered off) with KOReader running. Book cover instead of the paper = KOReader was killed, see [deploy/KINDLE_SETUP.md](deploy/KINDLE_SETUP.md) |
-| Phone alert at 08:30 | The server checks every morning that the paper was built and the Kindle downloaded it; set `NTFY_TOPIC` in the server's `.env` and subscribe in the ntfy app |
+| Phone alert at 08:30 | The server checks every morning that the paper was built and the Kindle downloaded it; put a Discord webhook URL (`DISCORD_WEBHOOK_URL`) or an ntfy topic (`NTFY_TOPIC`) in the server's `.env`; `python deploy/check_kindle.py --test` sends a test message |
 | Download fails | URL must end with `/`, use port 8090, and the firewall rule must be open |
 | No "Today in 60 seconds" box | Key not set, or free-tier quota hit — the log shows which model was tried |
 | No Substack page | `substack:` in `config.yaml` is empty, or no feed could be read (see `[warn]` / `[stale]` lines) |

@@ -35,7 +35,7 @@ mkdir -p out public
 echo "nothing here" > public/index.html          # stops the server from listing folders
 ln -sfn "$APP/out" "public/$TOKEN"
 if [ ! -f .env ]; then
-  printf 'GEMINI_API_KEY=\nNTFY_TOPIC=\n' > .env     # NTFY_TOPIC: where the 08:30 check sends a phone alert (optional)
+  printf 'GEMINI_API_KEY=\nDISCORD_WEBHOOK_URL=\nNTFY_TOPIC=\n' > .env     # the last two: where the 08:30 check sends an alert (optional, either or both)
 fi
 chmod 600 .env .token
 
@@ -121,5 +121,5 @@ echo
 echo "STILL TO DO: in Oracle Cloud console > your instance > Subnet > Security List,"
 echo "             add an Ingress Rule: Source 0.0.0.0/0, TCP, destination port $PORT."
 echo "Optional AI: nano $APP/.env   (put your Gemini key after GEMINI_API_KEY=)"
-echo "Optional phone alert if the Kindle misses its download: pick a private topic name, put it after NTFY_TOPIC= in .env,"
-echo "             and subscribe to it in the ntfy app (https://ntfy.sh)."
+echo "Optional alert if the Kindle misses its download: a Discord webhook URL after DISCORD_WEBHOOK_URL= in .env,"
+echo "             or a private topic name after NTFY_TOPIC= (then subscribe in the ntfy app). Test: python deploy/check_kindle.py --test"

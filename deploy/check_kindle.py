@@ -2,14 +2,17 @@
 """Morning check, run by tribune-watch.timer at 08:30 (paper timezone).
 
 Was today's paper built, and did the Kindle download it? The Kindle's download is the check-in: the file server logs it, with the
-reason and battery level the plugin adds to the request (latest.pdf?r=wake&bat=77). If something is missing it sends a push
-message through ntfy.sh to the topic in .env (NTFY_TOPIC=...). Without a topic it only prints, and still exits 1 so
-`systemctl status tribune-watch` shows the failure. Silence means everything is fine.
+reason and battery level the plugin adds to the request (latest.pdf?r=wake&bat=77). If something is missing it sends a message to
+Discord (DISCORD_WEBHOOK_URL=... in .env) and/or ntfy.sh (NTFY_TOPIC=...), whichever is set. With neither it only prints, and still
+exits 1 so `systemctl status tribune-watch` shows the failure. Silence means everything is fine.
+
+    python deploy/check_kindle.py --test     sends a test message to every channel that is set up
 """
 import datetime as dt, os, re, subprocess, sys
 from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DISCORD_URL = re.compile(r"^https://(?:canary\.|ptb\.)?discord(?:app)?\.com/api/webhooks/\d+/[\w-]+$")   # never post to anything else
 GET = re.compile(r'^(?P<ts>\d+(?:\.\d+)?) .*"GET /[^/ ]+/latest\.pdf(?:\?(?P<q>[^ ]*))? HTTP/[\d.]+" (?P<code>\d+)')
 
 def parse_downloads(journal_text, since_ts):
@@ -43,14 +46,30 @@ def read_env(name):
     return ""
 
 def notify(title, message):
-    topic = read_env("NTFY_TOPIC")
-    if not topic: print("(no NTFY_TOPIC in .env: not sending a push message)"); return
+    """Send to every configured channel. Returns the names of the channels that accepted it."""
+    topic, hook = read_env("NTFY_TOPIC"), read_env("DISCORD_WEBHOOK_URL")
+    if not topic and not hook:
+        print("(no DISCORD_WEBHOOK_URL or NTFY_TOPIC in .env: not sending a message)"); return []
     import requests
-    r = requests.post(f"https://ntfy.sh/{topic}", data=message.encode("utf-8"),
-                      headers={"Title": title, "Priority": "high", "Tags": "newspaper,warning"}, timeout=20)
-    print("push message sent" if r.ok else f"push message failed: HTTP {r.status_code}")
+    sent = []
+    if hook:
+        if not DISCORD_URL.match(hook): print("discord: DISCORD_WEBHOOK_URL does not look like a Discord webhook; ignored")
+        else:
+            r = requests.post(hook, json={"username": "dp's Daily Tribune", "content": f"**{title}**\n{message}", "allowed_mentions": {"parse": []}}, timeout=20)
+            print("discord message sent" if r.status_code in (200, 204) else f"discord message failed: HTTP {r.status_code}")
+            if r.status_code in (200, 204): sent.append("discord")
+    if topic:
+        r = requests.post(f"https://ntfy.sh/{topic}", data=message.encode("utf-8"),
+                          headers={"Title": title, "Priority": "high", "Tags": "newspaper,warning"}, timeout=20)
+        print("ntfy message sent" if r.ok else f"ntfy message failed: HTTP {r.status_code}")
+        if r.ok: sent.append("ntfy")
+    return sent
 
 def main():
+    if "--test" in sys.argv:
+        sent = notify("dp's Daily Tribune", "Test: alerts are working. You will only hear from the Tribune if the paper is not built "
+                                           "or the Kindle does not download it by 08:30.")
+        sys.exit(0 if sent else 1)
     import yaml
     cfg_path = os.path.join(HERE, "config.yaml")
     if not os.path.exists(cfg_path): cfg_path = os.path.join(HERE, "config.example.yaml")
